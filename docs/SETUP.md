@@ -1,0 +1,66 @@
+# Setup
+
+How to build Curfew on your Mac and install it on your phone. No Android experience needed.
+
+## One-time: Mac
+
+You already have Android Studio, which brings the Android SDK and a suitable Java. The Makefile
+points at both, so you don't need to open Android Studio.
+
+The first build downloads Gradle and the libraries (a few hundred MB), so it takes a few minutes.
+Later builds take seconds.
+
+```sh
+make test     # run the unit tests
+make build    # build the APK (android/app/build/outputs/apk/debug/app-debug.apk)
+```
+
+## One-time: phone
+
+1. **Enable developer options:** Settings → About phone → tap **Build number** 7 times.
+2. **Enable USB debugging:** Settings → System → Developer options → **USB debugging** on.
+3. Plug the phone into the Mac and tap **Allow** on the "Allow USB debugging?" prompt. Ticking
+   "Always allow from this computer" saves you doing it again.
+4. Check that the Mac sees it:
+   ```sh
+   make devices   # should list one device
+   ```
+
+Wireless works too: Developer options → **Wireless debugging** → *Pair device with pairing code*,
+then on the Mac run `adb pair <ip:port>` followed by `adb connect <ip:port>`. The adb tool is at
+`~/Library/Android/sdk/platform-tools/adb`.
+
+## Install or update
+
+```sh
+make install
+```
+
+Re-run it after every update. Your settings are kept.
+
+## Turn on blocking (first install only)
+
+Android doesn't let sideloaded apps get accessibility access until you allow it:
+
+1. Open Curfew once. The home screen shows **Blocking is off**.
+2. Tap **Accessibility** → **Curfew**. If the switch is greyed out:
+   1. Go back to Curfew and tap **App info**.
+   2. Tap **⋮** (top right) → **Allow restricted settings**, and confirm with your PIN.
+   3. Return to Accessibility → Curfew. The switch now works.
+3. Turn **Use Curfew** on and accept the prompt.
+
+Don't turn on Android's **Advanced Protection** mode. It switches off accessibility access for apps
+like this one.
+
+## Try it
+
+1. In Curfew, open **Schedule** and set a wake time a few minutes ago.
+2. Open **Groups → Social → Choose apps** and tick an app you have installed.
+3. Open that app. The block screen should cover it straight away, with a countdown.
+4. Put the schedule back afterwards.
+
+## Troubleshooting
+
+- **The block screen doesn't appear:** check that the home screen no longer shows "Blocking is off".
+  If the service was switched off (for example by an Android update), turn it on again under Accessibility.
+- **Logs:** run `make logs` while the phone is connected.

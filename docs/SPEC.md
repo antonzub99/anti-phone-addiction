@@ -1,0 +1,318 @@
+# Curfew — v1 spec
+
+> "Curfew" is a working name. Rename freely.
+
+A lightweight Android app that blocks chosen apps and websites during lock windows tied to your wake and sleep times. The lock is deliberately hard to override: an emergency unlock needs your laptop, and you get a limited number of them each week.
+
+Target: a single Google Pixel 10 on Android 17, installed as a sideloaded APK. It is not distributed through Google Play.
+
+---
+
+## 1. Goals and non-goals
+
+**Goals**
+- Block app groups during the first X minutes after waking and the last Y minutes before sleep. You set the wake and sleep times for each weekday.
+- Make overriding the lock inconvenient and rare. Undoing the whole setup takes deliberate, planned effort.
+- Almost no battery use: no polling, no always-on service, no wakelocks.
+- Everything stays on the phone. No account, no backend, no analytics, no `INTERNET` permission.
+
+**Non-goals (v1)**
+- Daily time budgets. Android's Digital Wellbeing covers these.
+- Fixed clock-time windows such as "YouTube 14:00–16:00". Windows are relative to wake and sleep times only.
+- Browsers other than Chrome, and the built-in browsers inside other apps.
+- Defending against Safe Mode, factory resets or `adb`.
+- Any device other than the one it's installed on.
+
+---
+
+## 2. Concepts
+
+| Term | Meaning |
+|---|---|
+| **Day schedule** | A wake time and a sleep time, assigned to one or more weekdays. Works like an alarm card in the Clock app. |
+| **Group** | A named set of apps (package names) and websites (domains), plus its own lock rules. |
+| **Lock window** | A time span during which a group is blocked. It is calculated from the day schedule and the group's rules. |
+| **Emergency unlock** | Temporarily lifts the lock on one group (or all groups). It needs a response code from the laptop CLI and counts against the weekly cap. |
+| **Pause** | A vacation or day-off span, booked ahead of time, during which nothing is locked. |
+| **Armed** | The state after first-time setup. Before arming, every change takes effect immediately. After arming, the edit rules in §4 apply. |
+| **Tamper event** | A logged attempt to get around the protection. |
+
+---
+
+## 3. Schedule model
+
+### 3.1 Day schedules
+- The UI is a list of cards, like the Clock app's alarms. Each card has a **wake time**, a **sleep time** and weekday chips (Mon–Sun).
+- Each weekday belongs to at most one card. Selecting a weekday on one card removes it from any other card.
+- A weekday without a card has no schedule, so nothing is locked on that day.
+- If the sleep time is the same as or earlier than the wake time, sleep is on the **next calendar day**. For example, Sat wake 10:30 and sleep 01:30 means sleep at 01:30 on Sunday. That night belongs to **Saturday's** schedule.
+- Validation: the wake and sleep times must differ, so the awake span is always under 24 hours.
+
+### 3.2 Group lock rules
+Each group has:
+- `morningMinutes`: lock for this many minutes after waking. 0 turns the morning window off.
+- `eveningMinutes`: lock for this many minutes before sleep. 0 turns the evening window off.
+- `morningDays` and `eveningDays`: which weekdays each window applies on. Each is a set of weekday chips, all selected by default. Clearing Sunday from `morningDays` means "no lock on Sunday mornings".
+- `apps`: package names, picked from a list of installed apps.
+- `domains`: e.g. `instagram.com` and `x.com`. These also cover subdomains.
+
+### 3.3 Calculating the windows
+For a schedule day `D`, with wake time `W` and sleep time `S` (on `D` or `D+1`, as in §3.1), and a group `G`:
+
+```
+morning = [W, W + G.morningMinutes)   if D.weekday ∈ G.morningDays
+evening = [S − G.eveningMinutes, S)   if D.weekday ∈ G.eveningDays
+```
+
+- If the two windows overlap, they merge, so the whole day is locked.
+- A group is **locked at time t** when t falls inside a window from yesterday's or today's schedule day, and:
+  - no pause covers t, and
+  - no active emergency unlock exists for G (or for all groups).
+- Windows are converted to exact points in time when they're calculated. Once a window has started, its end time is **fixed** (see §7).
+
+---
+
+## 4. Rules for editing settings
+
+These apply once the app is armed:
+1. You can only edit settings while **no group is locked**. During a window, every edit screen is read-only and shows a "Locked until HH:MM" banner.
+2. Every edit becomes a **pending change** that takes effect at the **next local midnight**. A window already running at that moment keeps its fixed end time.
+3. The home screen shows pending changes ("2 changes take effect tomorrow"). You can discard them before they apply.
+4. This covers schedules, groups, the weekly cap and the notification-silencing switch.
+5. Pauses have their own rules (§6).
+
+Before arming, all edits apply immediately, so you can set the app up and try it out. Arming is a one-way action with a confirmation step. The only way back to unarmed is reinstalling (§9.3).
+
+---
+
+## 5. Enforcement
+
+### 5.1 Accessibility service (the core of the app)
+- It listens for `TYPE_WINDOW_STATE_CHANGED` events from every app, and for `TYPE_WINDOW_CONTENT_CHANGED` events from Chrome only. Events from other apps return at once.
+- When a blocked app comes to the foreground, it opens the **block screen** (§5.3).
+- **Chrome:** it reads the address bar (`com.android.chrome:id/url_bar`), extracts the host, and matches it against the domains of locked groups. A host matches when it equals the domain or ends with `.` followed by the domain. Address-bar reads are throttled to one per 500 ms, and only when the text has changed.
+- **Window boundaries:** at every window start and end, an exact alarm (`USE_EXACT_ALARM`) re-checks the app in the foreground. This matters when Instagram is already open as a window starts.
+- No foreground service and no polling. The service sleeps until an event arrives.
+
+### 5.2 Device Admin
+- A `DeviceAdminReceiver` that requests no policies. Its only job is to stop the app being uninstalled: you must deactivate admin rights first.
+- `onDisableRequested` returns a warning message, and `onDisabled` logs a tamper event.
+
+### 5.3 Block screen
+- A full-screen activity that is kept out of Recents and doesn't animate in.
+- It shows the group name, "Unlocks at **HH:MM**" with a live countdown, the number of attempts blocked today, and a **Go home** button.
+- A small, low-contrast **Emergency unlock** link shows "N of M left this week". It leads to §8.
+- The back gesture also goes home.
+
+### 5.4 Blocked Settings screens (during lock windows only, best effort)
+- This app's **App info** page, which blocks Force stop and Clear storage.
+- **Date & time** settings.
+- **This app's page in Accessibility settings**, where its on/off switch is. Settings → Accessibility → Curfew, however you reach it, including through Settings search. The rest of the Accessibility settings stay usable.
+- Detection relies on the Settings app's window titles and text, so it may need adjusting after Android updates. Opening one of these screens logs a tamper event and goes home.
+- **Not blocked:** the Device Admin settings. Deactivating Device Admin on its own doesn't stop enforcement (see §9.2).
+
+### 5.5 Notification silencing (on by default, can be switched off)
+- A `NotificationListenerService` that, while a group is locked, **snoozes** that group's apps' notifications until the window ends. Snoozed rather than cancelled, so you still see the DMs afterwards.
+
+---
+
+## 6. Pause (vacation and days off)
+- It is a span of whole days: a start date and an end date, both inclusive.
+- It must be **created at least 24 hours before it starts**, and only while nothing is locked.
+- There's no limit on length or frequency.
+- **Cancelling** a pause (or cutting it short) applies immediately and is allowed at any time, because it makes the lock stricter.
+- It applies to all groups.
+- Sick days are not pauses. They go through an emergency unlock (§8) covering "All groups" for a long duration.
+
+---
+
+## 7. Time handling and clock tampering
+- **Time source:** `SystemClock.currentNetworkTimeClock()` when the phone has network time, otherwise the phone's own clock. If no network time is available, the phone's clock is trusted (your decision).
+- **Fixed windows:** when a window starts, the app records its end as both a wall-clock time and a `SystemClock.elapsedRealtime()` deadline. While that window runs, the elapsed-time deadline wins until the next reboot, so moving the clock forward doesn't end the lock.
+- **`ACTION_TIME_CHANGED` during a window:** logs a tamper event and keeps the elapsed-time deadline.
+- **`ACTION_TIMEZONE_CHANGED`:** the running window keeps its end time. Future windows are recalculated in the new time zone, so real travel just works.
+- **After a reboot:** windows are recalculated from the trusted time. An exact alarm, set on `BOOT_COMPLETED`, brings the timers back.
+
+---
+
+## 8. Emergency unlock (needs the laptop)
+
+### 8.1 Pairing (once, during setup)
+1. On the Mac, `curfew pair` generates a random 256-bit secret and stores it in the macOS Keychain. It prints a QR code in the terminal containing `curfew://pair?v=1&k=<base32 secret>`.
+2. The phone scans it with Google's code-scanner module, which needs no camera permission.
+3. The phone imports the secret into the **Android Keystore** as a key that can't be exported. The app never shows or exports it again.
+4. Pairing only happens during setup. Re-pairing means reinstalling (§9.3).
+
+### 8.2 Unlock flow
+1. On the phone, open **Emergency unlock**, from the block screen or from home. Pick a group or **All groups**.
+   - This is refused if the weekly cap is used up.
+   - It is refused if the chosen group isn't currently locked.
+2. The phone generates a 48-bit random nonce and shows it as a 10-character Crockford base32 challenge, e.g. `K7QM2-FXA9P`. The challenge is valid for **5 minutes**.
+3. On the Mac, run `curfew unlock K7QM2-FXA9P [--minutes N]`. N defaults to **10**, which you can change with `curfew config set default-minutes N`. The allowed range is 1 to 1440.
+4. The CLI prints a 12-character response:
+   ```
+   response = base32( minutes:uint16be ‖ trunc40( HMAC-SHA256(secret, "curfew-v1" ‖ nonce ‖ minutes:uint16be) ) )
+   ```
+5. You type the response into the phone. The phone recomputes the HMAC with the Keystore key.
+   - The nonce works only once.
+   - Three wrong entries cancel the challenge, and you need a new one.
+6. On success, the chosen group (or all groups) unlocks for N minutes. This uses one of the weekly unlocks and is logged.
+
+### 8.3 Weekly cap
+- The default is **3** per week. A week runs from Monday 00:00 to Sunday 24:00, local time.
+- A use is counted only when an unlock succeeds.
+- The cap can be changed in settings, under the §4 edit rules (pending until the next day).
+- Unused unlocks don't carry over to the next week.
+
+### 8.4 The CLI (`cli/curfew`)
+- Python 3, standard library only, so it runs on the Python that comes with Xcode Command Line Tools.
+- `qrencode` from Homebrew is used only by `pair`.
+- Commands:
+  - `pair [--force]`
+  - `unlock <challenge> [--minutes N]`
+  - `config get|set default-minutes N`
+- The secret lives in the Keychain (service `curfew`), and settings in `~/.config/curfew/config.json`.
+- Test vectors are shared between the Kotlin and Python implementations so the two can't drift apart.
+
+---
+
+## 9. Tamper resistance and its limits
+
+### 9.1 Covered
+- **Uninstalling:** needs Device Admin deactivated first.
+- **Force stop and clear storage:** this app's App info page is blocked during windows.
+- **Turning off the accessibility service:** this app's Accessibility page is blocked during windows. Outside windows it can be turned off freely.
+- **Changing the clock or time zone:** handled as in §7.
+- **Editing the schedule mid-window:** edits are read-only during windows, and changes are delayed to the next day.
+
+### 9.2 Known gaps (accepted)
+- **The accessibility service being turned off by other means**: outside a window and then left off, through an Android update resetting it, or by detection missing the screen (§5.4 is best effort). In every case:
+  - The service's `onUnbind` posts a persistent notification ("Protection is OFF") and logs a tamper event.
+  - That breaks the current streak, and it shows in the stats.
+  - The home screen shows a red banner until the service is turned back on.
+- **Deactivating Device Admin** isn't blocked. It's logged the same way, but on its own it doesn't remove enforcement.
+- **Safe Mode, factory resets, `adb`, and Chrome Custom Tabs** or other built-in browsers.
+
+### 9.3 Recovery (lost laptop or a broken setup)
+1. Outside a window, deactivate Device Admin and uninstall the app.
+2. Reinstall it and set it up again, which includes pairing a new laptop.
+
+All data is lost, including stats and the cap count. That is intentional.
+
+---
+
+## 10. Stats
+All stats are stored on the phone and kept for **90 days**.
+
+- **Today:** blocked attempts, total and per group and per app or domain.
+- **Emergency unlocks:** today, this week (against the cap), this month, and all-time within the 90 days.
+- **Streak:** consecutive days with no emergency unlocks and no tamper events.
+- **Attempts by hour of day:** a bar chart over the last 7 or 30 days.
+- **Tamper log:** clock or time-zone changes, blocked Settings screens, accessibility turned off, Device Admin deactivated.
+
+---
+
+## 11. Screens
+1. **Setup wizard** (first launch only), in this order:
+   1. Welcome
+   2. Allow restricted settings (with instructions)
+   3. Accessibility
+   4. Device Admin
+   5. Notification access
+   6. Pair laptop
+   7. Create the first schedule
+   8. Create the first group
+   9. Arm
+2. **Home:**
+   - Each group's status: locked or unlocked, and the next change.
+   - Today's attempts, unlocks left this week, the streak.
+   - Pending changes and any warning banners.
+3. **Schedule:** alarm-style cards with wake and sleep times and weekday chips.
+4. **Groups:** a list of groups. Each group's editor has:
+   - name, apps picker, domains
+   - morning and evening minutes
+   - morning and evening weekday chips
+5. **Pause:** create, view or cancel pauses.
+6. **Emergency unlock:** pick the group, then the challenge, then enter the response.
+7. **Stats:** the content of §10.
+8. **Settings:**
+   - weekly cap, notification silencing
+   - permission status
+   - about and recovery instructions
+
+---
+
+## 12. Data model
+- **DataStore (Proto or JSON, serialised with kotlinx.serialization):**
+  - `ActiveConfig { schedules[], groups[], weeklyCap, silenceNotifications }`
+  - `PendingConfig?` with its `effectiveAt`
+  - `armed: Boolean`
+  - `pauses[]`
+  - `frozenWindows[]` (the window end times, recorded as in §7)
+- **Room:**
+  - `block_event(id, ts, groupId, target, kind=app|domain)`
+  - `unlock_event(id, ts, groupId|ALL, minutes)`
+  - `tamper_event(id, ts, type, detail)`
+  - A daily job deletes rows older than 90 days. It runs from the midnight alarm, not from WorkManager polling.
+- **Active unlocks:** `unlocks[] { groupId|ALL, endsAt (wall clock), endsAtElapsed }`.
+
+---
+
+## 13. Tech stack
+- **Language and build:** Kotlin 2.x, Gradle (Kotlin DSL) with a version catalog, AGP current stable.
+- **Target:** minSdk, targetSdk and compileSdk all set to Android 17's API level. It only has to run on this one phone.
+- **UI:** Jetpack Compose with Material 3 and dynamic colour from the wallpaper. Navigation 3 for Compose.
+- **State:** ViewModel and StateFlow, with coroutines.
+- **Storage:** Room for event logs; DataStore for configuration.
+- **Dependency injection:** wiring by hand, no Hilt or Koin, which keeps the APK small.
+- **QR scanning:** Google Play services code scanner.
+- **Release build:** R8 minify and shrink, signed with a local keystore that is kept out of git.
+- **Install:** `./gradlew installRelease` over `adb`, or USB debugging. Installing through `adb` also avoids the restrictions on sideloaded installs.
+- **Permissions:**
+  - `BIND_ACCESSIBILITY_SERVICE`, `BIND_DEVICE_ADMIN`, `BIND_NOTIFICATION_LISTENER_SERVICE`
+  - `QUERY_ALL_PACKAGES`, `USE_EXACT_ALARM`, `RECEIVE_BOOT_COMPLETED`, `POST_NOTIFICATIONS`
+  - No `INTERNET`.
+
+**Battery budget:** event-driven only. No foreground service, no WorkManager polling, no wakelocks; exact alarms fire only at window boundaries and at midnight. Target: under 1% a day, as shown in Settings → Battery.
+
+---
+
+## 14. Repository layout
+```
+android/        Gradle project (app module)
+cli/curfew      Python CLI (pair / unlock / config)
+docs/SPEC.md    this file
+docs/SETUP.md   step-by-step install guide for a first-time Android developer
+testvectors/    shared HMAC/encoding vectors used by Kotlin + Python tests
+```
+
+---
+
+## 15. Testing
+- **Unit tests in plain Kotlin:**
+  - window calculation, including sleep after midnight, overlapping windows and skipped days
+  - pending-change application, pauses, the weekly cap and weeks rolling over
+  - frozen windows across clock and time-zone changes
+  - the unlock protocol, checked against the shared test vectors
+- **Python tests:** the CLI against the same test vectors.
+- **Manual checks on the Pixel:** a checklist in `docs/SETUP.md`.
+
+---
+
+## 16. Milestones
+1. **M1, core:** project skeleton, schedule and group model, window engine with tests, accessibility blocking of apps, block screen.
+2. **M2, safeguards:** Device Admin, edit rules (pending config, arming), clock and time-zone handling, blocked Settings screens.
+3. **M3, unlock:** CLI, pairing, the unlock flow, the weekly cap.
+4. **M4, extras:** Chrome domain blocking, notification silencing, pauses.
+5. **M5, polish:** stats screen, setup wizard, `SETUP.md`, a release build.
+
+---
+
+## 17. Defaults chosen without explicit confirmation
+- The weekly cap defaults to 3.
+- An emergency unlock lasts at most 1440 minutes; "All groups" is available for sick days.
+- A pause must be created at least 24 hours ahead; cancelling one is immediate.
+- Pending changes apply at the next local midnight.
+- A challenge is valid for 5 minutes and allows 3 wrong attempts.
+- Notification silencing snoozes until the window ends, rather than cancelling.
+- Stats are kept for 90 days.

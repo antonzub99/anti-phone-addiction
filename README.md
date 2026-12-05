@@ -1,5 +1,25 @@
-<img src="assets/icon.svg" width="64" height="64" alt="">
+# Curfew
 
-# anti-phone-addiction
+A lightweight Android app that blocks chosen apps during the first hours after you wake up and the last hours before you sleep. Unlike Android's built-in app timers, it's designed to be hard to override.
 
-Created in [T3 Code](https://t3.codes).
+- **Schedule tied to your day:** you set wake and sleep times per weekday, like alarms in the Clock app. Each app group locks for X minutes after waking and Y minutes before sleep.
+- **A full-screen block screen** covers a blocked app, with a countdown until it unlocks.
+- **Battery-friendly:** it only wakes up when you switch apps. No background polling and no always-on service.
+- **Private:** no account, no network access, and all data stays on the phone.
+
+Planned (see [docs/SPEC.md](docs/SPEC.md)): unlocks that need a code from your laptop, plus a weekly cap; schedule changes that wait until the next day; Chrome website blocking; notification silencing; pauses; tamper resistance; stats.
+
+## Status
+
+Milestone 1 of 5: schedule engine, app groups, and app blocking.
+
+## Build and install
+
+See [docs/SETUP.md](docs/SETUP.md). In short:
+
+```sh
+make test      # unit tests
+make install   # build and install on a phone connected over USB debugging
+```
+
+Requires Android 17 (API 37). Built with Kotlin and Jetpack Compose.

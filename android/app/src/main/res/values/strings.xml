@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Curfew</string>
+    <string name="accessibility_description">Curfew watches which app is in front so it can block your chosen apps during your morning and evening lock windows. It does not read screen content and sends nothing anywhere.</string>
+</resources>
