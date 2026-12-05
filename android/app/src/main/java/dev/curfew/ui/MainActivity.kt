@@ -5,10 +5,13 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.runtime.Composable
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation3.runtime.NavKey
 import androidx.navigation3.runtime.entryProvider
 import androidx.navigation3.runtime.rememberNavBackStack
 import androidx.navigation3.ui.NavDisplay
+import dev.curfew.curfew
+import dev.curfew.data.ConfigRepository
 import kotlinx.serialization.Serializable
 
 @Serializable private data object Home : NavKey
@@ -21,27 +24,35 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        setContent { CurfewTheme { CurfewNav() } }
+        setContent { CurfewTheme { CurfewNav(curfew.configRepository) } }
     }
 }
 
+/** Collects the config once and hands it down, so no screen ever sees a not-yet-loaded config. */
 @Composable
-private fun CurfewNav() {
+private fun CurfewNav(repo: ConfigRepository) {
     val backStack = rememberNavBackStack(Home)
+    val config = repo.config.collectAsStateWithLifecycle().value ?: return
+    val edit = repo::update
     val back: () -> Unit = { backStack.removeLastOrNull() }
     NavDisplay(
         backStack = backStack,
-        onBack = { backStack.removeLastOrNull() },
+        onBack = back,
         entryProvider = entryProvider {
             entry<Home> {
-                HomeScreen(onOpenSchedule = { backStack.add(Schedules) }, onOpenGroups = { backStack.add(Groups) })
+                HomeScreen(config, onOpenSchedule = { backStack.add(Schedules) }, onOpenGroups = { backStack.add(Groups) })
             }
-            entry<Schedules> { ScheduleScreen(onBack = back) }
-            entry<Groups> { GroupsScreen(onBack = back, onOpenGroup = { backStack.add(GroupEdit(it)) }) }
+            entry<Schedules> { ScheduleScreen(config, edit, onBack = back) }
+            entry<Groups> { GroupsScreen(config, edit, onBack = back, onOpenGroup = { backStack.add(GroupEdit(it)) }) }
+            // A group is missing only for a moment: just after "Add group" or just after deleting it.
             entry<GroupEdit> { key ->
-                GroupEditScreen(key.id, onBack = back, onPickApps = { backStack.add(AppPicker(key.id)) })
+                config.group(key.id)?.let { group ->
+                    GroupEditScreen(group, edit, onBack = back, onPickApps = { backStack.add(AppPicker(key.id)) })
+                }
             }
-            entry<AppPicker> { key -> AppPickerScreen(key.groupId, onBack = back) }
+            entry<AppPicker> { key ->
+                config.group(key.groupId)?.let { AppPickerScreen(it, edit, onBack = back) }
+            }
         },
     )
 }

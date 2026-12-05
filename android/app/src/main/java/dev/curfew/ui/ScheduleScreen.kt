@@ -14,34 +14,25 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.curfew.core.Config
 import dev.curfew.core.DaySchedule
-import dev.curfew.curfew
-import kotlinx.coroutines.launch
+import dev.curfew.core.Weekday
 import java.util.UUID
 
 @Composable
-fun ScheduleScreen(onBack: () -> Unit) {
-    val repo = LocalContext.current.curfew.configRepository
-    val config by repo.config.collectAsStateWithLifecycle()
-    val scope = rememberCoroutineScope()
-    val edit: ((Config) -> Config) -> Unit = { t -> scope.launch { repo.update(t) } }
-
+fun ScheduleScreen(config: Config, edit: ((Config) -> Config) -> Unit, onBack: () -> Unit) {
     ScreenScaffold("Schedule", onBack) {
         items(config.schedules, key = { it.id }) { s ->
             ScheduleCard(
                 schedule = s,
-                onChange = { new -> edit { it.withSchedule(new) } },
+                onChange = { change -> edit { it.updateSchedule(s.id, change) } },
                 onToggleDay = { day -> edit { it.toggleScheduleDay(s.id, day) } },
-                onDelete = { edit { it.withoutSchedule(s.id) } },
+                onDelete = { edit { it.removeSchedule(s.id) } },
             )
         }
         val free = config.unscheduledDays
@@ -57,7 +48,7 @@ fun ScheduleScreen(onBack: () -> Unit) {
         item {
             FilledTonalButton(
                 onClick = {
-                    edit { it.withSchedule(DaySchedule(UUID.randomUUID().toString(), 8 * 60, 0, emptySet())) }
+                    edit { it.addSchedule(DaySchedule(UUID.randomUUID().toString(), 8 * 60, 0, emptySet())) }
                 },
             ) { Text("Add schedule") }
         }
@@ -69,11 +60,11 @@ private enum class Editing { WAKE, SLEEP }
 @Composable
 private fun ScheduleCard(
     schedule: DaySchedule,
-    onChange: (DaySchedule) -> Unit,
-    onToggleDay: (Int) -> Unit,
+    onChange: ((DaySchedule) -> DaySchedule) -> Unit,
+    onToggleDay: (Weekday) -> Unit,
     onDelete: () -> Unit,
 ) {
-    var editing by remember { mutableStateOf<Editing?>(null) }
+    var editing by rememberSaveable { mutableStateOf<Editing?>(null) }
 
     Card {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -97,8 +88,11 @@ private fun ScheduleCard(
             onDismiss = { editing = null },
             onConfirm = { minute ->
                 editing = null
-                val updated = if (which == Editing.WAKE) schedule.copy(wakeMinute = minute) else schedule.copy(sleepMinute = minute)
-                if (updated.wakeMinute != updated.sleepMinute) onChange(updated)
+                onChange {
+                    val updated = if (which == Editing.WAKE) it.copy(wakeMinute = minute) else it.copy(sleepMinute = minute)
+                    // Wake and sleep must differ (spec §3.1); an equal pair is dropped.
+                    if (updated.wakeMinute != updated.sleepMinute) updated else it
+                }
             },
         )
     }

@@ -30,7 +30,7 @@ object WindowEngine {
     private const val LOOKAHEAD_DAYS = 8L
 
     /** Raw (unmerged) windows produced by the schedule of a single calendar [date]. */
-    fun windowsFor(config: Config, group: Group, date: LocalDate, zone: ZoneId): List<Interval> {
+    private fun windowsFor(config: Config, group: Group, date: LocalDate, zone: ZoneId): List<Interval> {
         val schedule = config.scheduleFor(date.dayOfWeek) ?: return emptyList()
         val wake = date.atMinute(schedule.wakeMinute, zone)
         val sleepDate = if (schedule.sleepMinute <= schedule.wakeMinute) date.plusDays(1) else date
@@ -54,7 +54,7 @@ object WindowEngine {
      * Windows for [group] around [now], merged so that overlapping or touching windows form one
      * continuous lock. Covers yesterday (its night may spill past midnight) through the next week.
      */
-    fun mergedWindows(config: Config, group: Group, now: Instant, zone: ZoneId): List<Interval> {
+    private fun mergedWindows(config: Config, group: Group, now: Instant, zone: ZoneId): List<Interval> {
         val today = now.atZone(zone).toLocalDate()
         val raw = (-1L..LOOKAHEAD_DAYS)
             .flatMap { windowsFor(config, group, today.plusDays(it), zone) }
@@ -81,14 +81,14 @@ object WindowEngine {
     fun statuses(config: Config, now: Instant, zone: ZoneId): List<GroupStatus> =
         config.groups.map { status(config, it, now, zone) }
 
-    /** The locked group containing [packageName], if any. */
+    /** The locked group containing [packageName], if any. With several, the one that unlocks last. */
     fun lockFor(config: Config, packageName: String, now: Instant, zone: ZoneId): GroupStatus? =
         config.groups
             .asSequence()
             .filter { packageName in it.apps }
             .map { status(config, it, now, zone) }
             .filter { it.locked }
-            .maxByOrNull { it.lockedUntil!! }
+            .maxWithOrNull(compareBy { it.lockedUntil })
 
     /** The next moment any group locks or unlocks; the blocker re-checks the foreground app then. */
     fun nextBoundary(config: Config, now: Instant, zone: ZoneId): Instant? =

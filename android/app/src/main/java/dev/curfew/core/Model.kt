@@ -50,11 +50,12 @@ data class Config(
     /** Weekdays not covered by any schedule (nothing is locked on them). */
     val unscheduledDays: Set<Weekday> get() = ALL_DAYS - schedules.flatMap { it.days }.toSet()
 
-    fun withSchedule(s: DaySchedule): Config =
-        if (schedules.any { it.id == s.id }) copy(schedules = schedules.map { if (it.id == s.id) s else it })
-        else copy(schedules = schedules + s)
+    fun addSchedule(s: DaySchedule): Config = copy(schedules = schedules + s)
 
-    fun withoutSchedule(id: String): Config = copy(schedules = schedules.filterNot { it.id == id })
+    fun updateSchedule(id: String, transform: (DaySchedule) -> DaySchedule): Config =
+        copy(schedules = schedules.map { if (it.id == id) transform(it) else it })
+
+    fun removeSchedule(id: String): Config = copy(schedules = schedules.filterNot { it.id == id })
 
     /**
      * Toggles [day] on schedule [id]. A weekday belongs to at most one schedule, so turning it on
@@ -74,11 +75,12 @@ data class Config(
         )
     }
 
-    fun withGroup(g: Group): Config =
-        if (groups.any { it.id == g.id }) copy(groups = groups.map { if (it.id == g.id) g else it })
-        else copy(groups = groups + g)
+    fun addGroup(g: Group): Config = copy(groups = groups + g)
 
-    fun withoutGroup(id: String): Config = copy(groups = groups.filterNot { it.id == id })
+    fun updateGroup(id: String, transform: (Group) -> Group): Config =
+        copy(groups = groups.map { if (it.id == id) transform(it) else it })
+
+    fun removeGroup(id: String): Config = copy(groups = groups.filterNot { it.id == id })
 
     companion object {
         /** First-run starting point; the user adjusts it during setup. */

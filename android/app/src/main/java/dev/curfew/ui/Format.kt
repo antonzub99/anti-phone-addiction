@@ -15,11 +15,11 @@ fun formatTime(instant: Instant): String = timeFormat.format(instant.atZone(Trus
 
 fun formatMinuteOfDay(minute: Int): String = timeFormat.format(LocalTime.of(minute / 60, minute % 60))
 
-/** "22:00" today, "Fri 22:00" otherwise. */
-fun formatDayTime(instant: Instant): String {
+/** "22:00" if [instant] is on the same day as [now], "Fri 22:00" otherwise. */
+fun formatDayTime(instant: Instant, now: Instant): String {
     val zone = TrustedTime.zone()
     val at = instant.atZone(zone)
-    val today = TrustedTime.now().atZone(zone).toLocalDate()
+    val today = now.atZone(zone).toLocalDate()
     val time = timeFormat.format(at)
     return if (at.toLocalDate() == today) time else "${dayShort(at.dayOfWeek.value)} $time"
 }

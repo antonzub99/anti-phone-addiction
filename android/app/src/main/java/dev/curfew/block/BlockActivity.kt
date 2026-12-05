@@ -21,7 +21,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -29,12 +28,12 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import dev.curfew.core.TrustedTime
 import dev.curfew.ui.CurfewTheme
 import dev.curfew.ui.formatTime
-import kotlinx.coroutines.delay
+import dev.curfew.ui.rememberNow
 import java.time.Duration
 import java.time.Instant
+import kotlin.time.Duration.Companion.seconds
 
 /** Full-screen cover shown over a blocked app. Leaving it always goes to the home screen. */
 class BlockActivity : ComponentActivity() {
@@ -58,6 +57,8 @@ class BlockActivity : ComponentActivity() {
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
+        // Keep it as the activity's intent too, so a recreation (rotation, theme change) re-reads this lock.
+        setIntent(intent)
         readExtras(intent)
     }
 
@@ -88,17 +89,10 @@ class BlockActivity : ComponentActivity() {
 
 @Composable
 private fun BlockScreen(groupName: String, until: Instant, onGoHome: () -> Unit, onExpired: () -> Unit) {
-    var remaining by remember(until) { mutableStateOf(Duration.between(TrustedTime.now(), until)) }
-    LaunchedEffect(until) {
-        while (true) {
-            remaining = Duration.between(TrustedTime.now(), until)
-            if (remaining.isNegative || remaining.isZero) {
-                onExpired()
-                break
-            }
-            delay(1_000)
-        }
-    }
+    val now by rememberNow(1.seconds)
+    val remaining = Duration.between(now, until)
+    val expired = !now.isBefore(until)
+    LaunchedEffect(expired) { if (expired) onExpired() }
 
     Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.surface) {
         Column(

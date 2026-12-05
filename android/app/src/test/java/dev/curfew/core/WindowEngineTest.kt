@@ -100,6 +100,23 @@ class WindowEngineTest {
         assertNull(WindowEngine.lockFor(config, "com.instagram.android", at("2026-12-07T12:00"), zone))
     }
 
+    @Test fun `lockFor picks the group that unlocks last`() {
+        val long = Group("long", "Long", apps = setOf("com.instagram.android"), morningMinutes = 180)
+        val cfg = config.copy(groups = config.groups + long)
+        val lock = WindowEngine.lockFor(cfg, "com.instagram.android", at("2026-12-07T09:00"), zone)
+        assertEquals("long", lock?.group?.id)
+        assertEquals(at("2026-12-07T11:00"), lock?.lockedUntil)
+        // After the shorter window ends, the longer one still holds.
+        assertEquals("long", WindowEngine.lockFor(cfg, "com.instagram.android", at("2026-12-07T10:30"), zone)?.group?.id)
+    }
+
+    @Test fun `next boundary is the earliest across groups`() {
+        val other = Group("other", "Other", morningMinutes = 30, eveningMinutes = 0)
+        val cfg = config.copy(groups = config.groups + other)
+        assertEquals(at("2026-12-07T08:30"), WindowEngine.nextBoundary(cfg, at("2026-12-07T08:10"), zone))
+        assertNull(WindowEngine.nextBoundary(config.copy(schedules = emptyList()), at("2026-12-07T08:10"), zone))
+    }
+
     @Test fun `next boundary is the end of the current lock or the start of the next`() {
         assertEquals(at("2026-12-07T10:00"), WindowEngine.nextBoundary(config, at("2026-12-07T09:00"), zone))
         assertEquals(at("2026-12-07T22:00"), WindowEngine.nextBoundary(config, at("2026-12-07T12:00"), zone))

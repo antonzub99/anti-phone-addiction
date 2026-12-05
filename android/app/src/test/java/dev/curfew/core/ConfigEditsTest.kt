@@ -24,10 +24,29 @@ class ConfigEditsTest {
         assertEquals(setOf(1), c.unscheduledDays)
     }
 
-    @Test fun `withSchedule replaces by id or appends`() {
-        val replaced = config.withSchedule(DaySchedule("a", 420, 0, setOf(1)))
-        assertEquals(420, replaced.schedules[0].wakeMinute)
-        assertEquals(2, replaced.schedules.size)
-        assertEquals(3, config.withSchedule(DaySchedule("c", 0, 60, emptySet())).schedules.size)
+    @Test fun `updateSchedule changes only the matching schedule`() {
+        val c = config.updateSchedule("a") { it.copy(wakeMinute = 420) }
+        assertEquals(420, c.schedules[0].wakeMinute)
+        assertEquals(config.schedules[1], c.schedules[1])
+        assertEquals(config, config.updateSchedule("missing") { it.copy(wakeMinute = 420) })
+    }
+
+    @Test fun `schedules are added and removed by id`() {
+        val added = config.addSchedule(DaySchedule("c", 0, 60, emptySet()))
+        assertEquals(listOf("a", "b", "c"), added.schedules.map { it.id })
+        assertEquals(config, added.removeSchedule("c"))
+    }
+
+    @Test fun `updateGroup applies to the stored group, leaving the others alone`() {
+        val c = Config(groups = listOf(Group("x", "X", apps = setOf("one")), Group("y", "Y")))
+        val updated = c.updateGroup("x") { it.copy(apps = it.apps + "two") }
+        assertEquals(setOf("one", "two"), updated.group("x")?.apps)
+        assertEquals(c.group("y"), updated.group("y"))
+        assertEquals(c, c.updateGroup("missing") { it.copy(name = "Z") })
+    }
+
+    @Test fun `groups are added and removed by id`() {
+        val c = Config().addGroup(Group("x", "X")).addGroup(Group("y", "Y"))
+        assertEquals(listOf("y"), c.removeGroup("x").groups.map { it.id })
     }
 }

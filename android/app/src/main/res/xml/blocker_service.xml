@@ -1,9 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Only app-switch events, no screen content: cheap on battery and minimal access. -->
+<!-- Only app-switch events, no screen content: cheap on battery and minimal access.
+     No notificationTimeout: with one, the system holds each event back and a newer event of the
+     same type replaces it, so a blocked app's event could be swallowed by one from the shade. -->
 <accessibility-service xmlns:android="http://schemas.android.com/apk/res/android"
     android:accessibilityEventTypes="typeWindowStateChanged"
     android:accessibilityFeedbackType="feedbackGeneric"
     android:canRetrieveWindowContent="false"
     android:description="@string/accessibility_description"
-    android:isAccessibilityTool="false"
-    android:notificationTimeout="100" />
+    android:isAccessibilityTool="false" />

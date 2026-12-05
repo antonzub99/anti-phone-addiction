@@ -1,6 +1,6 @@
 package dev.curfew.ui
 
-import androidx.compose.foundation.clickable
+import android.text.format.DateFormat
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
@@ -16,13 +16,34 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TimePicker
 import androidx.compose.material3.rememberTimePickerState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.State
+import androidx.compose.runtime.produceState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
+import dev.curfew.core.TrustedTime
 import dev.curfew.core.Weekday
+import kotlinx.coroutines.delay
+import java.time.Instant
+import kotlin.time.Duration
 
-fun Modifier.clickableRow(onClick: () -> Unit): Modifier = clickable(onClick = onClick)
+/** The trusted time, refreshed every [period], but only while the screen is visible. */
+@Composable
+fun rememberNow(period: Duration): State<Instant> {
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    return produceState(TrustedTime.now(), lifecycle, period) {
+        lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            while (true) {
+                value = TrustedTime.now()
+                delay(period)
+            }
+        }
+    }
+}
 
 /** Seven round toggles, Monday first, like the Clock app's alarm days. */
 @Composable
@@ -57,7 +78,7 @@ fun TimePickerDialog(
     onDismiss: () -> Unit,
     onConfirm: (minuteOfDay: Int) -> Unit,
 ) {
-    val is24h = android.text.format.DateFormat.is24HourFormat(LocalContext.current)
+    val is24h = DateFormat.is24HourFormat(LocalContext.current)
     val state = rememberTimePickerState(initialMinute / 60, initialMinute % 60, is24h)
     AlertDialog(
         onDismissRequest = onDismiss,

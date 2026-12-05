@@ -11,13 +11,14 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.launch
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
 import java.io.InputStream
 import java.io.OutputStream
 
 /** Holds the schedule and groups. Exposed as a StateFlow so the blocker can read it synchronously. */
-class ConfigRepository(context: Context, scope: CoroutineScope) {
+class ConfigRepository(context: Context, private val scope: CoroutineScope) {
 
     private val store = DataStoreFactory.create(
         serializer = ConfigSerializer,
@@ -26,10 +27,12 @@ class ConfigRepository(context: Context, scope: CoroutineScope) {
         produceFile = { context.dataStoreFile("config.json") },
     )
 
-    val config: StateFlow<Config> = store.data.stateIn(scope, SharingStarted.Eagerly, Config.DEFAULT)
+    /** Null until the file has been read, so nobody acts on a stand-in config. */
+    val config: StateFlow<Config?> = store.data.stateIn(scope, SharingStarted.Eagerly, null)
 
-    suspend fun update(transform: (Config) -> Config) {
-        store.updateData(transform)
+    /** Runs in the app scope, so an edit isn't lost when the screen that made it goes away. */
+    fun update(transform: (Config) -> Config) {
+        scope.launch { store.updateData(transform) }
     }
 }
 

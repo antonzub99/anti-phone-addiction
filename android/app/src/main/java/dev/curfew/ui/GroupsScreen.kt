@@ -1,5 +1,6 @@
 package dev.curfew.ui
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -16,29 +17,25 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import dev.curfew.core.Config
 import dev.curfew.core.Group
 import dev.curfew.core.Weekday
-import dev.curfew.curfew
-import kotlinx.coroutines.launch
 import java.util.UUID
 
 @Composable
-fun GroupsScreen(onBack: () -> Unit, onOpenGroup: (String) -> Unit) {
-    val repo = LocalContext.current.curfew.configRepository
-    val config by repo.config.collectAsStateWithLifecycle()
-    val scope = rememberCoroutineScope()
-
+fun GroupsScreen(
+    config: Config,
+    edit: ((Config) -> Config) -> Unit,
+    onBack: () -> Unit,
+    onOpenGroup: (String) -> Unit,
+) {
     ScreenScaffold("Groups", onBack) {
         items(config.groups, key = { it.id }) { g ->
             Card {
@@ -49,17 +46,15 @@ fun GroupsScreen(onBack: () -> Unit, onOpenGroup: (String) -> Unit) {
                                 "evening ${formatDuration(g.eveningMinutes)}",
                         )
                     },
-                    modifier = Modifier.clickableRow { onOpenGroup(g.id) },
+                    modifier = Modifier.clickable { onOpenGroup(g.id) },
                 ) { Text(g.name) }
             }
         }
         item {
             FilledTonalButton(onClick = {
                 val group = Group(id = UUID.randomUUID().toString(), name = "New group")
-                scope.launch {
-                    repo.update { it.withGroup(group) }
-                    onOpenGroup(group.id)
-                }
+                edit { it.addGroup(group) }
+                onOpenGroup(group.id)
             }) { Text("Add group") }
         }
     }
@@ -69,28 +64,27 @@ private const val STEP_MINUTES = 15
 private const val MAX_MINUTES = 12 * 60
 
 @Composable
-fun GroupEditScreen(groupId: String, onBack: () -> Unit, onPickApps: () -> Unit) {
-    val repo = LocalContext.current.curfew.configRepository
-    val config by repo.config.collectAsStateWithLifecycle()
-    val scope = rememberCoroutineScope()
-    val group = config.group(groupId)
-    if (group == null) {
-        LaunchedEffect(Unit) { onBack() }
-        return
-    }
-    val save: (Group) -> Unit = { g -> scope.launch { repo.update { it.withGroup(g) } } }
+fun GroupEditScreen(
+    group: Group,
+    edit: ((Config) -> Config) -> Unit,
+    onBack: () -> Unit,
+    onPickApps: () -> Unit,
+) {
+    // Each change is applied to the stored group, not to the copy this screen was drawn from.
+    val update: ((Group) -> Group) -> Unit = { change -> edit { it.updateGroup(group.id, change) } }
 
-    var name by remember(groupId) { mutableStateOf(group.name) }
-    var confirmDelete by remember { mutableStateOf(false) }
+    // Local so typing isn't disturbed by the save round-trip.
+    var name by rememberSaveable(group.id) { mutableStateOf(group.name) }
+    var confirmDelete by rememberSaveable { mutableStateOf(false) }
     val apps by rememberAppLabels(group.apps)
 
     ScreenScaffold(group.name.ifBlank { "Group" }, onBack) {
         item {
             OutlinedTextField(
                 value = name,
-                onValueChange = {
-                    name = it
-                    save(group.copy(name = it))
+                onValueChange = { typed ->
+                    name = typed
+                    update { it.copy(name = typed) }
                 },
                 label = { Text("Name") },
                 singleLine = true,
@@ -102,8 +96,8 @@ fun GroupEditScreen(groupId: String, onBack: () -> Unit, onPickApps: () -> Unit)
                 title = "After waking",
                 minutes = group.morningMinutes,
                 days = group.morningDays,
-                onMinutes = { save(group.copy(morningMinutes = it)) },
-                onToggleDay = { d -> save(group.copy(morningDays = group.morningDays.toggle(d))) },
+                onMinutes = { m -> update { it.copy(morningMinutes = m) } },
+                onToggleDay = { d -> update { it.copy(morningDays = it.morningDays.toggle(d)) } },
             )
         }
         item {
@@ -111,20 +105,18 @@ fun GroupEditScreen(groupId: String, onBack: () -> Unit, onPickApps: () -> Unit)
                 title = "Before sleep",
                 minutes = group.eveningMinutes,
                 days = group.eveningDays,
-                onMinutes = { save(group.copy(eveningMinutes = it)) },
-                onToggleDay = { d -> save(group.copy(eveningDays = group.eveningDays.toggle(d))) },
+                onMinutes = { m -> update { it.copy(eveningMinutes = m) } },
+                onToggleDay = { d -> update { it.copy(eveningDays = it.eveningDays.toggle(d)) } },
             )
         }
         item {
             Card {
                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text("Apps", style = MaterialTheme.typography.titleMedium)
-                    if (apps.isEmpty()) {
+                    if (group.apps.isEmpty()) {
                         Text("No apps yet", color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
-                    apps.forEach {
-                        Text(if (it.installed) it.label else "${it.label} (not installed)")
-                    }
+                    apps.forEach { Text(it.displayLabel) }
                     FilledTonalButton(onClick = onPickApps) { Text("Choose apps") }
                 }
             }
@@ -143,7 +135,8 @@ fun GroupEditScreen(groupId: String, onBack: () -> Unit, onPickApps: () -> Unit)
             confirmButton = {
                 TextButton(onClick = {
                     confirmDelete = false
-                    scope.launch { repo.update { it.withoutGroup(groupId) } }
+                    onBack()
+                    edit { it.removeGroup(group.id) }
                 }) { Text("Delete") }
             },
             dismissButton = { TextButton(onClick = { confirmDelete = false }) { Text("Cancel") } },

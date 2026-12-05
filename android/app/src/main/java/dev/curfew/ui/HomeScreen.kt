@@ -3,6 +3,7 @@ package dev.curfew.ui
 import android.content.Intent
 import android.net.Uri
 import android.provider.Settings
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -17,7 +18,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -25,33 +25,19 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
-import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleResumeEffect
-import androidx.lifecycle.compose.LocalLifecycleOwner
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import androidx.lifecycle.repeatOnLifecycle
 import dev.curfew.block.BlockerService
+import dev.curfew.core.Config
 import dev.curfew.core.GroupStatus
 import dev.curfew.core.TrustedTime
 import dev.curfew.core.WindowEngine
-import dev.curfew.curfew
-import kotlinx.coroutines.delay
+import java.time.Instant
+import kotlin.time.Duration.Companion.seconds
 
 @Composable
-fun HomeScreen(onOpenSchedule: () -> Unit, onOpenGroups: () -> Unit) {
+fun HomeScreen(config: Config, onOpenSchedule: () -> Unit, onOpenGroups: () -> Unit) {
     val context = LocalContext.current
-    val config by context.curfew.configRepository.config.collectAsStateWithLifecycle()
-
-    var now by remember { mutableStateOf(TrustedTime.now()) }
-    val lifecycle = LocalLifecycleOwner.current.lifecycle
-    LaunchedEffect(lifecycle) {
-        lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
-            while (true) {
-                now = TrustedTime.now()
-                delay(15_000)
-            }
-        }
-    }
+    val now by rememberNow(15.seconds)
 
     var blockerOn by remember { mutableStateOf(BlockerService.isEnabled(context)) }
     LifecycleResumeEffect(Unit) {
@@ -63,15 +49,15 @@ fun HomeScreen(onOpenSchedule: () -> Unit, onOpenGroups: () -> Unit) {
 
     ScreenScaffold("Curfew") {
         if (!blockerOn) item { BlockerOffCard() }
-        items(statuses, key = { it.group.id }) { GroupStatusCard(it) }
+        items(statuses, key = { it.group.id }) { GroupStatusCard(it, now) }
         item {
             Card {
                 ListItem(
-                    modifier = Modifier.clickableRow(onOpenSchedule),
+                    modifier = Modifier.clickable(onClick = onOpenSchedule),
                     supportingContent = { Text("Wake and sleep times for each day") },
                 ) { Text("Schedule") }
                 ListItem(
-                    modifier = Modifier.clickableRow(onOpenGroups),
+                    modifier = Modifier.clickable(onClick = onOpenGroups),
                     supportingContent = { Text("Which apps are locked, and for how long") },
                 ) { Text("Groups") }
             }
@@ -80,10 +66,11 @@ fun HomeScreen(onOpenSchedule: () -> Unit, onOpenGroups: () -> Unit) {
 }
 
 @Composable
-private fun GroupStatusCard(status: GroupStatus) {
-    val locked = status.locked
+private fun GroupStatusCard(status: GroupStatus, now: Instant) {
+    val lockedUntil = status.lockedUntil
+    val nextLockAt = status.nextLockAt
     Card(
-        colors = if (locked) {
+        colors = if (lockedUntil != null) {
             CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer)
         } else {
             CardDefaults.cardColors()
@@ -93,8 +80,8 @@ private fun GroupStatusCard(status: GroupStatus) {
             Text(status.group.name, style = MaterialTheme.typography.titleMedium)
             Text(
                 when {
-                    locked -> "Locked until ${formatDayTime(status.lockedUntil!!)}"
-                    status.nextLockAt != null -> "Unlocked · next lock ${formatDayTime(status.nextLockAt)}"
+                    lockedUntil != null -> "Locked until ${formatDayTime(lockedUntil, now)}"
+                    nextLockAt != null -> "Unlocked · next lock ${formatDayTime(nextLockAt, now)}"
                     else -> "No locks scheduled"
                 },
                 style = MaterialTheme.typography.headlineSmall,

@@ -9,8 +9,14 @@ import kotlinx.coroutines.SupervisorJob
 
 /** Hand-wired dependencies: there are few enough that a DI framework isn't worth its weight. */
 class CurfewApp : Application() {
-    val appScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
-    val configRepository by lazy { ConfigRepository(this, appScope) }
+    lateinit var configRepository: ConfigRepository
+        private set
+
+    override fun onCreate() {
+        super.onCreate()
+        // Created here, not lazily, so the config starts loading before any component asks for it.
+        configRepository = ConfigRepository(this, CoroutineScope(SupervisorJob() + Dispatchers.Default))
+    }
 }
 
 val Context.curfew: CurfewApp get() = applicationContext as CurfewApp

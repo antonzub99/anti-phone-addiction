@@ -2,18 +2,20 @@ package dev.curfew.block
 
 import android.accessibilityservice.AccessibilityService
 import android.app.AlarmManager
-import android.app.PendingIntent
 import android.content.ComponentName
 import android.content.Context
-import android.content.Intent
+import android.os.SystemClock
 import android.provider.Settings
 import android.view.accessibility.AccessibilityEvent
+import dev.curfew.core.Config
 import dev.curfew.core.TrustedTime
 import dev.curfew.core.WindowEngine
 import dev.curfew.curfew
 import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.launch
+import java.time.Duration
 
 /**
  * The enforcement core. Wakes only when the foreground window changes (and at window boundaries,
@@ -23,21 +25,26 @@ import kotlinx.coroutines.launch
 class BlockerService : AccessibilityService() {
 
     private val scope = MainScope()
-    private val config get() = curfew.configRepository.config.value
+    private val alarms by lazy { getSystemService(AlarmManager::class.java) }
+
+    // A listener alarm lives and dies with this process. Nothing is lost by that: whenever the
+    // system restarts the service, onServiceConnected plans the next boundary again.
+    private val onBoundary = AlarmManager.OnAlarmListener { recheck() }
+
+    /** Null until the config has loaded; [onServiceConnected] re-checks as soon as it has. */
+    private val config: Config? get() = curfew.configRepository.config.value
 
     /** Last app the user was looking at, so a boundary alarm can block an app that's already open. */
     private var foregroundPackage: String? = null
 
     override fun onServiceConnected() {
-        instance = this
         scope.launch {
-            // Re-plan whenever the schedule changes (also runs once with the loaded config).
-            curfew.configRepository.config.collect { recheck() }
+            // Runs once the config has loaded, and again whenever it changes.
+            curfew.configRepository.config.filterNotNull().collect { recheck() }
         }
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent) {
-        if (event.eventType != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) return
         val pkg = event.packageName?.toString() ?: return
         if (isOverlayPackage(pkg)) return
         foregroundPackage = pkg
@@ -45,28 +52,39 @@ class BlockerService : AccessibilityService() {
     }
 
     /** Called at every lock boundary and on config changes. */
-    fun recheck() {
+    private fun recheck() {
         foregroundPackage?.let(::enforce)
         scheduleNextBoundary()
     }
 
     private fun enforce(pkg: String) {
+        val config = config ?: return
+        // Most app switches are to apps in no group: skip the clock lookup (a binder call) for them.
+        if (config.groups.none { pkg in it.apps }) return
         val lock = WindowEngine.lockFor(config, pkg, TrustedTime.now(), TrustedTime.zone()) ?: return
-        BlockActivity.show(this, lock.group.name, lock.lockedUntil!!)
+        BlockActivity.show(this, lock.group.name, lock.lockedUntil ?: return)
     }
 
     private fun scheduleNextBoundary() {
-        val alarms = getSystemService(AlarmManager::class.java)
-        val next = WindowEngine.nextBoundary(config, TrustedTime.now(), TrustedTime.zone())
+        val config = config ?: return
+        val now = TrustedTime.now()
+        val next = WindowEngine.nextBoundary(config, now, TrustedTime.zone())
         if (next == null) {
-            alarms.cancel(boundaryIntent(this))
+            alarms.cancel(onBoundary)
             return
         }
-        // RTC (not RTC_WAKEUP): if the screen is off nobody is using a blocked app, so there's
-        // no reason to wake the phone; the alarm fires as soon as it wakes up anyway.
-        // Network time and the system clock can differ slightly; aim a second late, never early.
-        val skew = TrustedTime.now().toEpochMilli() - System.currentTimeMillis()
-        alarms.setExact(AlarmManager.RTC, next.toEpochMilli() - skew + 1_000, boundaryIntent(this))
+        // Counted in elapsed time from the trusted "now", so the phone's wall clock plays no part.
+        // Not a _WAKEUP alarm: if the screen is off nobody is using a blocked app, so there's no
+        // reason to wake the phone; the alarm fires as soon as it wakes up anyway.
+        // Setting it again replaces the previous one. If it ever fires early, recheck() finds the
+        // same boundary still ahead and re-arms for the remainder.
+        alarms.setExact(
+            AlarmManager.ELAPSED_REALTIME,
+            SystemClock.elapsedRealtime() + Duration.between(now, next).toMillis(),
+            "curfew:boundary",
+            onBoundary,
+            null,
+        )
     }
 
     /** Windows that sit on top of an app without replacing it: shade, keyboard, ourselves. */
@@ -80,25 +98,12 @@ class BlockerService : AccessibilityService() {
     override fun onInterrupt() = Unit
 
     override fun onDestroy() {
-        instance = null
         scope.cancel()
-        getSystemService(AlarmManager::class.java).cancel(boundaryIntent(this))
+        alarms.cancel(onBoundary)
         super.onDestroy()
     }
 
     companion object {
-        @Volatile
-        var instance: BlockerService? = null
-            private set
-
-        private fun boundaryIntent(context: Context): PendingIntent =
-            PendingIntent.getBroadcast(
-                context,
-                0,
-                Intent(context, BoundaryReceiver::class.java),
-                PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
-            )
-
         /** Whether the user has switched the blocker on in Accessibility settings. */
         fun isEnabled(context: Context): Boolean {
             val me = ComponentName(context, BlockerService::class.java)

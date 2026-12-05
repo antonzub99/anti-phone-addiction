@@ -10,7 +10,9 @@ import androidx.compose.ui.platform.LocalContext
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
-data class AppInfo(val packageName: String, val label: String, val installed: Boolean = true)
+data class AppInfo(val packageName: String, val label: String, val installed: Boolean = true) {
+    val displayLabel: String get() = if (installed) label else "$label (not installed)"
+}
 
 /** Apps with a launcher icon, i.e. the ones a person can actually open. */
 fun loadLaunchableApps(context: Context): List<AppInfo> {

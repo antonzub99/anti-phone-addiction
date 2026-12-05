@@ -91,7 +91,7 @@ Before arming, all edits apply immediately, so you can set the app up and try it
 - It listens for `TYPE_WINDOW_STATE_CHANGED` events from every app, and for `TYPE_WINDOW_CONTENT_CHANGED` events from Chrome only. Events from other apps return at once.
 - When a blocked app comes to the foreground, it opens the **block screen** (§5.3).
 - **Chrome:** it reads the address bar (`com.android.chrome:id/url_bar`), extracts the host, and matches it against the domains of locked groups. A host matches when it equals the domain or ends with `.` followed by the domain. Address-bar reads are throttled to one per 500 ms, and only when the text has changed.
-- **Window boundaries:** at every window start and end, an exact alarm (`USE_EXACT_ALARM`) re-checks the app in the foreground. This matters when Instagram is already open as a window starts.
+- **Window boundaries:** at every window start and end, an exact alarm owned by the service re-checks the app in the foreground. It counts in elapsed time and doesn't wake the phone. This matters when Instagram is already open as a window starts.
 - No foreground service and no polling. The service sleeps until an event arrives.
 
 ### 5.2 Device Admin
@@ -270,7 +270,7 @@ All stats are stored on the phone and kept for **90 days**.
 - **Install:** `./gradlew installRelease` over `adb`, or USB debugging. Installing through `adb` also avoids the restrictions on sideloaded installs.
 - **Permissions:**
   - `BIND_ACCESSIBILITY_SERVICE`, `BIND_DEVICE_ADMIN`, `BIND_NOTIFICATION_LISTENER_SERVICE`
-  - `QUERY_ALL_PACKAGES`, `USE_EXACT_ALARM`, `RECEIVE_BOOT_COMPLETED`, `POST_NOTIFICATIONS`
+  - A `<queries>` filter for launcher apps (enough for the app picker; no `QUERY_ALL_PACKAGES`), `USE_EXACT_ALARM`, `RECEIVE_BOOT_COMPLETED`, `POST_NOTIFICATIONS`
   - No `INTERNET`.
 
 **Battery budget:** event-driven only. No foreground service, no WorkManager polling, no wakelocks; exact alarms fire only at window boundaries and at midnight. Target: under 1% a day, as shown in Settings → Battery.
