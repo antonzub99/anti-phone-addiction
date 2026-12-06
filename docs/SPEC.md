@@ -97,6 +97,7 @@ Before arming, all edits apply immediately, so you can set the app up and try it
 ### 5.2 Device Admin
 - A `DeviceAdminReceiver` that requests no policies. Its only job is to stop the app being uninstalled: you must deactivate admin rights first.
 - `onDisableRequested` returns a warning message, and `onDisabled` logs a tamper event.
+- **Also needed against Force stop.** On the Pixel (Android 17), force-stopping the app unbinds the accessibility service, and Android doesn't rebind it until the service is switched off and on again. Force stop outside a window therefore silently disables blocking for every later window. Android greys out Force stop for an active device admin, so this closes the gap. Verify on the phone in M2.
 
 ### 5.3 Block screen
 - A full-screen activity that is kept out of Recents and doesn't animate in.
