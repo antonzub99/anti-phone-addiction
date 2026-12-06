@@ -33,10 +33,17 @@ then on the Mac run `adb pair <ip:port>` followed by `adb connect <ip:port>`. Th
 ## Install or update
 
 ```sh
-make install
+make install-release   # the optimised build to use day to day
+make install           # the debug build, for development
 ```
 
-Re-run it after every update. Your settings are kept.
+Re-run it after every update. Your settings, pairing and device admin are kept: both builds are
+signed with the same key, so either installs over the other.
+
+Switching between the debug and the release build turns blocking off once: Android drops an
+app's accessibility access when it changes between debuggable and not. Curfew's home screen then
+shows **Blocking is off**; switch it back on in Accessibility settings. Updating release over
+release (or debug over debug) keeps it on.
 
 ## Turn on blocking (first install only)
 

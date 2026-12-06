@@ -4,7 +4,7 @@ export ANDROID_HOME ?= $(HOME)/Library/Android/sdk
 ADB := $(ANDROID_HOME)/platform-tools/adb
 GRADLE := cd android && ./gradlew
 
-.PHONY: test cli-test build install cli-install logs devices
+.PHONY: test cli-test build install release install-release cli-install logs devices
 
 test: cli-test   ## Run all unit tests (app and CLI)
 	$(GRADLE) :app:testDebugUnitTest
@@ -20,8 +20,14 @@ cli-install:  ## Put `curfew` on your PATH (Homebrew's bin), and install qrencod
 build:     ## Build the debug APK
 	$(GRADLE) :app:assembleDebug
 
-install:   ## Build and install on the connected phone
+install:   ## Build and install the debug build on the connected phone (for development)
 	$(GRADLE) :app:installDebug
+
+release:   ## Build the optimised release APK (android/app/build/outputs/apk/release/)
+	$(GRADLE) :app:assembleRelease
+
+install-release:  ## Build and install the release build: the one to use day to day
+	$(GRADLE) :app:installRelease
 
 devices:   ## List connected phones
 	"$(ADB)" devices -l

@@ -3,7 +3,6 @@ package dev.curfew.ui
 import android.content.Intent
 import android.net.Uri
 import android.provider.Settings
-import android.widget.Toast
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -25,7 +24,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
@@ -36,9 +34,7 @@ import dev.curfew.admin.AdminReceiver
 import dev.curfew.block.BlockerService
 import dev.curfew.core.AppState
 import dev.curfew.core.Clock
-import dev.curfew.data.UnlockKey
 import dev.curfew.notify.NotificationSilencer
-import kotlinx.coroutines.launch
 import java.time.Instant
 
 @Composable
@@ -52,23 +48,13 @@ fun HomeScreen(
     onOpenUnlock: () -> Unit,
     onOpenPauses: () -> Unit,
     onOpenSettings: () -> Unit,
+    onOpenSetup: () -> Unit,
+    onOpenStats: () -> Unit,
 ) {
     val context = LocalContext.current
-    val scope = rememberCoroutineScope()
 
     // Both can be switched off in Settings while Curfew is in the background.
-    var blockerOn by remember { mutableStateOf(BlockerService.isEnabled(context)) }
-    var adminOn by remember { mutableStateOf(AdminReceiver.isActive(context)) }
-    var paired by remember { mutableStateOf(UnlockKey.isPaired()) }
-    var notificationAccess by remember { mutableStateOf(NotificationSilencer.isEnabled(context)) }
-    LifecycleResumeEffect(Unit) {
-        notificationAccess = NotificationSilencer.isEnabled(context)
-        blockerOn = BlockerService.isEnabled(context)
-        adminOn = AdminReceiver.isActive(context)
-        paired = UnlockKey.isPaired()
-        onPauseOrDispose { }
-    }
-
+    val setup = rememberSetupStatus()
     val locks = state.activeLocks(clock).associateBy { it.group.id }
     val unlocked = state.scheduledLocks(clock).map { it.group.id }.filter { it !in locks }.associateWith { id ->
         state.unlocks.filter { it.isLive(clock) && it.covers(id) }.maxOf { it.end(clock) }
@@ -91,8 +77,18 @@ fun HomeScreen(
     }
 
     ScreenScaffold("Curfew") {
-        if (!blockerOn) item { BlockerOffCard() }
-        if (!adminOn) {
+        if (!setup.blocking) item { BlockerOffCard() }
+        if (!state.armed) {
+            val done = setup.requiredDone(config.silenceNotifications)
+            item {
+                MessageCard(
+                    title = "Finish setting up",
+                    text = "$done of $REQUIRED_STEPS steps done. Until you arm Curfew, changes apply immediately.",
+                ) {
+                    Button(onClick = onOpenSetup) { Text("Continue setup") }
+                }
+            }
+        } else if (!setup.admin) {
             item {
                 MessageCard(
                     title = "Curfew can be force-stopped",
@@ -104,26 +100,6 @@ fun HomeScreen(
                 }
             }
         }
-        if (!paired && !state.armed) {
-            item {
-                MessageCard(
-                    title = "Pair your laptop",
-                    text = "Emergency unlocks need a code from your Mac. On the Mac, run `curfew pair`, " +
-                        "then scan the QR code it shows. You can only pair in setup mode.",
-                ) {
-                    Button(onClick = {
-                        scanPairingCode(context) { result ->
-                            scope.launch {
-                                val outcome = pairWith(result)
-                                paired = UnlockKey.isPaired()
-                                Toast.makeText(context, outcome, Toast.LENGTH_LONG).show()
-                            }
-                        }
-                    }) { Text("Scan code") }
-                }
-            }
-        }
-        if (!state.armed) item { ArmCard(onArm, paired) }
         state.activePause(clock)?.let { pause ->
             item {
                 MessageCard(
@@ -134,7 +110,7 @@ fun HomeScreen(
                 }
             }
         }
-        if (config.silenceNotifications && !notificationAccess) {
+        if (state.armed && config.silenceNotifications && !setup.notificationAccess) {
             item {
                 MessageCard(
                     title = "Notifications aren't silenced",
@@ -180,11 +156,15 @@ fun HomeScreen(
                     modifier = Modifier.clickable(onClick = onOpenUnlock),
                     supportingContent = {
                         Text(
-                            if (paired) "${state.unlocksLeft(clock)} of ${config.weeklyCap} left this week · needs your laptop"
+                            if (setup.paired) "${state.unlocksLeft(clock)} of ${config.weeklyCap} left this week · needs your laptop"
                             else "Not available: no laptop paired",
                         )
                     },
                 ) { Text("Emergency unlock") }
+                ListItem(
+                    modifier = Modifier.clickable(onClick = onOpenStats),
+                    supportingContent = { Text("Blocked attempts, unlocks, your streak") },
+                ) { Text("Stats") }
                 ListItem(
                     modifier = Modifier.clickable(onClick = onOpenPauses),
                     supportingContent = { Text("Days off and holidays with nothing locked") },
@@ -235,38 +215,6 @@ private fun GroupStatusCard(row: GroupRow, now: Instant) {
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
-    }
-}
-
-@Composable
-private fun ArmCard(onArm: () -> Unit, paired: Boolean) {
-    var confirm by rememberSaveable { mutableStateOf(false) }
-    MessageCard(
-        title = "Setup mode",
-        text = "Changes apply immediately while you set things up. When your schedule is right, arm Curfew: " +
-            "after that, settings can't be changed during a lock, and changes only take effect at midnight.",
-    ) {
-        OutlinedButton(onClick = { confirm = true }) { Text("Arm Curfew") }
-    }
-    if (confirm) {
-        AlertDialog(
-            onDismissRequest = { confirm = false },
-            title = { Text("Arm Curfew?") },
-            text = {
-                Text(
-                    "From now on you can only change settings outside a lock, and every change waits " +
-                        "until midnight. The only way back to setup mode is to uninstall Curfew." +
-                        if (paired) "" else "\n\nYou haven't paired a laptop, so you won't have emergency unlocks.",
-                )
-            },
-            confirmButton = {
-                TextButton(onClick = {
-                    confirm = false
-                    onArm()
-                }) { Text("Arm") }
-            },
-            dismissButton = { TextButton(onClick = { confirm = false }) { Text("Not yet") } },
-        )
     }
 }
 

@@ -21,6 +21,9 @@ android {
 
     buildTypes {
         release {
+            // Same key as debug builds, so a release installs over a debug build in place. A new
+            // key would force an uninstall, losing the laptop pairing, device admin and settings.
+            signingConfig = signingConfigs.getByName("debug")
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")

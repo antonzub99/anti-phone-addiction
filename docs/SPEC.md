@@ -102,7 +102,7 @@ Before arming, all edits apply immediately, so you can set the app up and try it
 
 ### 5.3 Block screen
 - A full-screen activity that is kept out of Recents and doesn't animate in.
-- It shows the group name, "Unlocks at **HH:MM**" with a live countdown, the number of attempts blocked today, and a **Go home** button.
+- It shows the group name, "Locked until **HH:MM**" with a live countdown, "Attempt N today", and a **Go home** button.
 - A small, low-contrast **Emergency unlock** link shows "N of M left this week". It leads to §8. It is hidden when no laptop is paired.
 - The back gesture also goes home.
 
@@ -228,20 +228,22 @@ All stats are stored on the phone and kept for **90 days**.
 - **Streak:** consecutive days with no emergency unlocks and no tamper events.
 - **Attempts by hour of day:** a bar chart over the last 7 or 30 days.
 - **Tamper log:** clock or time-zone changes, blocked Settings screens, accessibility turned off, Device Admin deactivated.
+  - Clock and time-zone changes count only when made by hand (automatic time or time zone off) during a lock, so network time syncs and travel don't.
+  - "Accessibility turned off" is logged from the service's `onUnbind`, which also posts the persistent "Blocking is off" notification (§9.2).
+- The same blocked target shown twice within 3 seconds (a Chrome page re-check) counts once.
+- The streak can't be longer than the days since Curfew was installed.
 
 ---
 
 ## 11. Screens
-1. **Setup wizard** (first launch only), in this order:
-   1. Welcome
-   2. Allow restricted settings (with instructions)
-   3. Accessibility
-   4. Device Admin
-   5. Notification access
-   6. Pair laptop
-   7. Create the first schedule
-   8. Create the first group
-   9. Arm
+1. **Setup checklist** (until armed; Home shows "Finish setting up · N of 3 steps done"):
+   1. Turn on blocking: Accessibility, with the "Allow restricted settings" instructions.
+   2. Protect Curfew: Device Admin.
+   3. Notifications: permission for the "Blocking is off" alert, and notification access if silencing is on.
+   4. Pair your laptop (optional).
+   5. Check your schedule and groups.
+   6. Arm, with a warning if steps 1–3 aren't done or no laptop is paired.
+   - Each step shows a ✓ when done and is re-checked whenever the screen comes back.
 2. **Home:**
    - Each group's status: locked or unlocked, and the next change.
    - Today's attempts, unlocks left this week, the streak.
@@ -271,11 +273,11 @@ All stats are stored on the phone and kept for **90 days**.
   - `unlockHistory[]`: when each unlock was granted (epoch millis), for the weekly cap. Kept for 90 days.
   - `pauses[]: { id, startEpochMilli, endEpochMilli }`
   - Version 0.1's `config.json` is migrated into `active` on first start.
-- **Room:**
-  - `block_event(id, ts, groupId, target, kind=app|domain)`
-  - `unlock_event(id, ts, groupId|ALL, minutes)`
-  - `tamper_event(id, ts, type, detail)`
-  - A daily job deletes rows older than 90 days. It runs from the midnight alarm, not from WorkManager polling.
+- **`events.log`** (stats, §10): one tab-separated line per event, `epochMillis  type  groupId  target`, appended as events happen. Types: `BLOCKED_APP`, `BLOCKED_SITE`, `SETTINGS_PAGE_BLOCKED`, `CLOCK_CHANGED`, `TIME_ZONE_CHANGED`, `BLOCKING_SWITCHED_OFF`, `ADMIN_DEACTIVATED`.
+  - A plain file instead of Room: a few thousand short lines at most, with no extra dependencies.
+  - All file access runs on one background thread.
+  - Reading drops lines older than 90 days, or lines it can't parse, and rewrites the file.
+  - Unlock counts come from `unlockHistory` in `state.json`.
 
 ---
 
@@ -284,10 +286,14 @@ All stats are stored on the phone and kept for **90 days**.
 - **Target:** minSdk, targetSdk and compileSdk all set to Android 17's API level. It only has to run on this one phone.
 - **UI:** Jetpack Compose with Material 3 and dynamic colour from the wallpaper. Navigation 3 for Compose.
 - **State:** ViewModel and StateFlow, with coroutines.
-- **Storage:** Room for event logs; DataStore for configuration.
+- **Storage:** DataStore for state; a plain append-only file for the stats log (§12).
 - **Dependency injection:** wiring by hand, no Hilt or Koin, which keeps the APK small.
 - **QR scanning:** Google Play services code scanner.
-- **Release build:** R8 minify and shrink, signed with a local keystore that is kept out of git.
+- **Release build:** R8 minify and shrink; about 3.6 MB, against 38 MB for the debug build. Built with `make release`, installed with `make install-release`.
+  - It is signed with the same key as debug builds (`~/.android/debug.keystore`), so it installs over a debug build in place.
+  - A new key would force an uninstall, which loses the laptop pairing (Keystore), the device admin and all settings.
+  - Fine for a personal sideloaded app: the key only gates who can install updates over it.
+  - Verified on the Pixel: release over release keeps everything. Going from debug to release (or back) keeps state, pairing, device admin and notification access, but Android clears the accessibility service once, without calling `onUnbind`; Home's "Blocking is off" card catches it.
 - **Install:** `./gradlew installRelease` over `adb`, or USB debugging. Installing through `adb` also avoids the restrictions on sideloaded installs.
 - **Permissions:**
   - `BIND_ACCESSIBILITY_SERVICE`, `BIND_DEVICE_ADMIN`, `BIND_NOTIFICATION_LISTENER_SERVICE`
@@ -325,7 +331,7 @@ testvectors/    shared HMAC/encoding vectors used by Kotlin + Python tests
 2. **M2, safeguards:** Device Admin, edit rules (pending config, arming), clock and time-zone handling, blocked Settings screens. Done, together with Chrome domain blocking from M4.
 3. **M3, unlock:** CLI, pairing, the unlock flow, the weekly cap. Done.
 4. **M4, extras:** notification silencing, pauses. Done, with a Settings screen for the weekly cap and silencing.
-5. **M5, polish:** stats screen, setup wizard, `SETUP.md`, a release build.
+5. **M5, polish:** stats screen, setup checklist, tamper logging and the "Blocking is off" notification, `SETUP.md`, a release build. Done.
 
 ---
 

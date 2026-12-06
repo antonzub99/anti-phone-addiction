@@ -18,6 +18,8 @@ import dev.curfew.core.ActiveLock
 import dev.curfew.core.AppState
 import dev.curfew.core.Clock
 import dev.curfew.core.Domains
+import dev.curfew.core.Event
+import dev.curfew.core.EventType
 import dev.curfew.core.TrustedTime
 import dev.curfew.curfew
 import dev.curfew.ui.formatTime
@@ -47,8 +49,14 @@ class BlockerService : AccessibilityService() {
     private val onBoundary = AlarmManager.OnAlarmListener { recheck() }
 
     private val onClockChanged = object : BroadcastReceiver() {
-        override fun onReceive(context: Context, intent: Intent) = recheck()
+        override fun onReceive(context: Context, intent: Intent) {
+            logManualClockChange(intent.action)
+            recheck()
+        }
     }
+
+    /** The last blocked target and when, so one attempt shown twice (a Chrome page re-check) counts once. */
+    private var lastBlocked: Pair<String, Long>? = null
 
     /** Last app the user was looking at, so a boundary or clock change can block an app that's already open. */
     private var foregroundPackage: String? = null
@@ -69,6 +77,7 @@ class BlockerService : AccessibilityService() {
     }
 
     override fun onServiceConnected() {
+        ProtectionNotice.hide(this)
         // The system can restart the service while an app is already open: find out which.
         resolveForeground.run()
         scope.launch {
@@ -133,24 +142,57 @@ class BlockerService : AccessibilityService() {
         watchContent((inChrome && locks.any { it.group.domains.isNotEmpty() }) || (inSettings && scheduled.isNotEmpty()))
 
         // With several matching groups, show the one that unlocks last.
-        locks.filter { pkg in it.group.apps }.maxByOrNull { it.until }?.let { return block(it) }
+        locks.filter { pkg in it.group.apps }.maxByOrNull { it.until }?.let { return block(it, EventType.BLOCKED_APP, pkg) }
         if (inChrome && locks.isNotEmpty()) {
             val host = rootInActiveWindow?.let { ChromeGuard.currentHost(it, pkg) } ?: return
             val lock = locks.filter { l -> l.group.domains.any { Domains.matches(host, it) } }
                 .maxByOrNull { it.until } ?: return
             // Leave the page first, so returning to Chrome doesn't land straight back on it.
             performGlobalAction(GLOBAL_ACTION_BACK)
-            block(lock)
+            block(lock, EventType.BLOCKED_SITE, host)
         } else if (inSettings && scheduled.isNotEmpty() && rootInActiveWindow?.let(settingsGuard::isProtectedPage) == true) {
             // Back first, so reopening Settings doesn't land on the same page and bounce again.
             performGlobalAction(GLOBAL_ACTION_BACK)
             performGlobalAction(GLOBAL_ACTION_HOME)
             val until = scheduled.maxOf { it.until }
             Toast.makeText(this, "This settings page is locked until ${formatTime(until)}", Toast.LENGTH_LONG).show()
+            log(EventType.SETTINGS_PAGE_BLOCKED, null, "settings")
         }
     }
 
-    private fun block(lock: ActiveLock) = BlockActivity.show(this, lock.group.id, lock.group.name, lock.until)
+    private fun block(lock: ActiveLock, type: EventType, target: String) {
+        val now = SystemClock.elapsedRealtime()
+        val last = lastBlocked
+        if (last == null || last.first != target || now - last.second > DEDUPE_MILLIS) log(type, lock.group.id, target)
+        lastBlocked = target to now
+        BlockActivity.show(this, lock.group.id, lock.group.name, lock.until)
+    }
+
+    private fun log(type: EventType, groupId: String?, target: String?) =
+        curfew.eventLog.record(Event(TrustedTime.now(), type, groupId, target))
+
+    /**
+     * A clock or time-zone change made by hand during a lock is a tamper event (§7). Automatic
+     * updates (network time, travelling with automatic time zone) are not.
+     */
+    private fun logManualClockChange(action: String?) {
+        val state = repository.state.value ?: return
+        val (type, automatic) = when (action) {
+            Intent.ACTION_TIME_CHANGED -> EventType.CLOCK_CHANGED to Settings.Global.AUTO_TIME
+            Intent.ACTION_TIMEZONE_CHANGED -> EventType.TIME_ZONE_CHANGED to Settings.Global.AUTO_TIME_ZONE
+            else -> return
+        }
+        if (Settings.Global.getInt(contentResolver, automatic, 1) == 1) return
+        if (state.scheduledLocks(TrustedTime.clock(this)).isEmpty()) return
+        log(type, null, null)
+    }
+
+    /** Called when the user switches the service off in Accessibility settings. */
+    override fun onUnbind(intent: Intent?): Boolean {
+        log(EventType.BLOCKING_SWITCHED_OFF, null, null)
+        ProtectionNotice.show(this)
+        return super.onUnbind(intent)
+    }
 
     /** Subscribes to window-content events only while they're needed. */
     private fun watchContent(on: Boolean) {
@@ -210,6 +252,8 @@ class BlockerService : AccessibilityService() {
     }
 
     companion object {
+        private const val DEDUPE_MILLIS = 3_000L
+
         /** Whether the user has switched the blocker on in Accessibility settings. */
         fun isEnabled(context: Context): Boolean {
             val me = ComponentName(context, BlockerService::class.java)

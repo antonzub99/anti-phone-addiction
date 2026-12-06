@@ -22,6 +22,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -31,6 +32,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import dev.curfew.core.TrustedTime
 import dev.curfew.curfew
 import dev.curfew.data.UnlockKey
 import dev.curfew.ui.CurfewTheme
@@ -63,9 +65,17 @@ class BlockActivity : ComponentActivity() {
                 val clock = rememberClock(1.minutes)
                 // Without a paired laptop there are no emergency unlocks to offer.
                 val paired = remember { UnlockKey.isPaired() }
+                // Read when this block is shown; its own attempt was logged just before.
+                val attemptsToday by produceState<Int?>(null, until) {
+                    val clock = TrustedTime.clock(this@BlockActivity)
+                    value = curfew.eventLog.read(clock.now).count {
+                        !it.type.isTamper && it.at.atZone(clock.zone).toLocalDate() == clock.today
+                    }
+                }
                 BlockScreen(
                     groupName,
                     until,
+                    attemptsToday = attemptsToday,
                     unlocksLeft = state?.takeIf { paired }?.unlocksLeft(clock),
                     weeklyCap = state?.effective(clock)?.weeklyCap,
                     onGoHome = ::goHome,
@@ -118,6 +128,7 @@ class BlockActivity : ComponentActivity() {
 private fun BlockScreen(
     groupName: String,
     until: Instant,
+    attemptsToday: Int?,
     unlocksLeft: Int?,
     weeklyCap: Int?,
     onGoHome: () -> Unit,
@@ -149,6 +160,13 @@ private fun BlockScreen(
                 fontWeight = FontWeight.Light,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
+            if (attemptsToday != null && attemptsToday > 0) {
+                Text(
+                    "Attempt $attemptsToday today",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
             Spacer(Modifier.height(48.dp))
             Button(onClick = onGoHome) { Text("Go home") }
             if (unlocksLeft != null && weeklyCap != null) {
