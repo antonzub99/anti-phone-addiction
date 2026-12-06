@@ -42,8 +42,8 @@ class AppStateTest {
 
     @Test fun `armed edits outside a lock wait for the next midnight`() {
         val s = armed.edit(clock("2026-12-07T12:00")) { it.copy(weeklyCap = 5) }
-        assertEquals(3, s.effective(clock("2026-12-07T23:59").today).weeklyCap)
-        assertEquals(5, s.effective(clock("2026-12-08T00:00").today).weeklyCap)
+        assertEquals(3, s.effective(clock("2026-12-07T23:59")).weeklyCap)
+        assertEquals(5, s.effective(clock("2026-12-08T00:00")).weeklyCap)
         assertEquals(5, s.draft.weeklyCap)
     }
 
@@ -102,6 +102,85 @@ class AppStateTest {
         assertEquals(once, once.refrozen(clock("2026-12-07T09:10")))
     }
 
+    @Test fun `refrozen ignores jitter between the wall and elapsed clocks`() {
+        val once = armed.refrozen(clock("2026-12-07T09:00"))
+        // The elapsed clock reads 5 ms behind the wall clock compared with last time.
+        assertEquals(once, once.refrozen(clock("2026-12-07T09:10", shiftMillis = 5)))
+        assertEquals(once, once.refrozen(clock("2026-12-07T09:10", shiftMillis = -5)))
+    }
+
+    @Test fun `a frozen lock is extended when its window now ends later`() {
+        val once = armed.refrozen(clock("2026-12-07T09:00"))
+        // The clock is set to 22:30, inside the evening window, which has 90 minutes to run.
+        val jumped = clock("2026-12-07T22:30", shiftMillis = 13 * 3_600_000L)
+        val again = once.refrozen(jumped)
+        assertEquals(at("2026-12-08T00:00"), again.activeLocks(jumped).single().until)
+        // Setting the clock back doesn't shorten it: 80 real minutes are still left.
+        val back = clock("2026-12-07T09:40")
+        assertEquals(at("2026-12-07T11:00"), again.refrozen(back).activeLocks(back).single().until)
+    }
+
+    @Test fun `a frozen lock keeps apps and sites removed by an edit that applies mid-window`() {
+        // Sleep at 01:00, so the evening window runs 23:00-01:00, across midnight.
+        val late = armed.copy(active = config.copy(schedules = listOf(DaySchedule("all", 8 * 60, 60, ALL_DAYS))))
+        val edited = late.edit(clock("2026-12-07T12:00")) { c -> c.updateGroup("social") { it.copy(apps = emptySet()) } }
+        val frozen = edited.settled(clock("2026-12-07T23:30")).refrozen(clock("2026-12-07T23:30"))
+        val after = clock("2026-12-08T00:10")
+        val promoted = frozen.settled(after).refrozen(after)
+        assertNull(promoted.pending)
+        assertEquals(emptySet<String>(), promoted.active.group("social")?.apps)
+        val lock = promoted.activeLocks(after).single()
+        assertEquals(setOf("insta"), lock.group.apps)
+        assertEquals(at("2026-12-08T01:00"), lock.until)
+        assertFalse(promoted.canEdit(after))
+    }
+
+    @Test fun `nothing is frozen before arming, and setup-mode edits end a lock at once`() {
+        val c = clock("2026-12-07T09:00")
+        val setup = AppState(active = config).refrozen(c)
+        assertTrue(setup.frozen.isEmpty())
+        assertTrue(setup.edit(c) { it.removeGroup("social") }.activeLocks(c).isEmpty())
+        // Locks frozen by an earlier version are dropped too.
+        assertTrue(armed.refrozen(c).copy(armed = false).refrozen(c).frozen.isEmpty())
+    }
+
+    @Test fun `arming during a lock freezes it`() {
+        val c = clock("2026-12-07T09:00")
+        val s = AppState(active = config).refrozen(c).arm().refrozen(c)
+        assertEquals(1, s.frozen.size)
+        assertFalse(s.canEdit(c))
+    }
+
+    @Test fun `settled drops frozen locks that have ended and is stable`() {
+        val frozen = armed.refrozen(clock("2026-12-07T09:00"))
+        assertEquals(frozen, frozen.settled(clock("2026-12-07T09:59")))
+        val after = frozen.settled(clock("2026-12-07T10:00"))
+        assertTrue(after.frozen.isEmpty())
+        assertEquals(after, after.settled(clock("2026-12-07T10:00")).refrozen(clock("2026-12-07T10:00")))
+    }
+
+    @Test fun `an edit on the day pending changes are due builds on them`() {
+        val s = armed.edit(clock("2026-12-07T12:00")) { it.copy(weeklyCap = 5) }
+        val next = s.edit(clock("2026-12-08T12:00")) { it.copy(silenceNotifications = false) }
+        assertEquals(5, next.active.weeklyCap)
+        assertEquals(5, next.pending?.weeklyCap)
+        assertTrue(next.active.silenceNotifications)
+        assertEquals(at("2026-12-09T00:00"), next.nextBoundary(clock("2026-12-08T23:00")))
+    }
+
+    @Test fun `discarding after pending changes have applied keeps them`() {
+        val s = armed.edit(clock("2026-12-07T12:00")) { it.copy(weeklyCap = 5) }
+        val discarded = s.discardPending(clock("2026-12-08T12:00"))
+        assertEquals(5, discarded.active.weeklyCap)
+        assertNull(discarded.pending)
+    }
+
+    @Test fun `next boundary is when a frozen lock ends`() {
+        val frozen = armed.refrozen(clock("2026-12-07T09:00")).copy(active = Config())
+        assertEquals(at("2026-12-07T10:00"), frozen.nextBoundary(clock("2026-12-07T09:30")))
+        assertNull(frozen.nextBoundary(clock("2026-12-07T10:00")))
+    }
+
     @Test fun `next boundary includes pending changes applying at midnight`() {
         val s = armed.copy(active = Config(groups = config.groups)).edit(clock("2026-12-07T12:00")) { it.copy(weeklyCap = 5) }
         assertEquals(at("2026-12-08T00:00"), s.nextBoundary(clock("2026-12-07T12:00")))
@@ -117,5 +196,26 @@ class AppStateTest {
         val locks = armed.activeLocks(clock("2026-12-07T09:00"))
         assertEquals(setOf("x.com"), locks.single().group.domains)
         assertEquals(at("2026-12-07T10:00"), locks.single().until)
+    }
+
+    @Test fun `changing the time zone doesn't bring pending changes forward`() {
+        val s = armed.edit(clock("2026-12-07T21:55")) { it.copy(weeklyCap = 5) }
+        // A minute later, seen from Kiritimati (UTC+14), where it's already the next afternoon.
+        val kiritimati = Clock(at("2026-12-07T21:56"), ZoneId.of("Pacific/Kiritimati"), 0, 1)
+        assertEquals(3, s.effective(kiritimati).weeklyCap)
+        assertEquals(3, s.settled(kiritimati).active.weeklyCap)
+    }
+
+    @Test fun `a frozen lock is re-pinned to the new boot`() {
+        // No schedule left, so only the frozen lock can be in force.
+        val frozen = armed.refrozen(clock("2026-12-07T09:00")).copy(active = Config())
+        val rebooted = Clock(at("2026-12-07T09:30"), berlin, elapsedMillis = 60_000, bootCount = 2)
+        val repinned = frozen.refrozen(rebooted)
+        assertEquals(2, repinned.frozen.single().bootCount)
+        // After the re-pin, moving the wall clock forward no longer ends the lock.
+        val jumped = Clock(at("2026-12-07T11:00"), berlin, elapsedMillis = 60_000 + 10 * 60_000L, bootCount = 2)
+        assertTrue(repinned.activeLocks(jumped).isNotEmpty())
+        val later = Clock(at("2026-12-07T09:35"), berlin, elapsedMillis = 60_000 + 5 * 60_000L, bootCount = 2)
+        assertEquals(repinned, repinned.refrozen(later))
     }
 }

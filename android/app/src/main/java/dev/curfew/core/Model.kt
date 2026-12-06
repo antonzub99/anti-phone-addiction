@@ -21,7 +21,7 @@ data class DaySchedule(
     val days: Set<Weekday>,
 )
 
-/** A named set of apps (and later, websites) with its own lock rules relative to wake/sleep. */
+/** A named set of apps and websites with its own lock rules relative to wake/sleep. */
 @Serializable
 data class Group(
     val id: String,

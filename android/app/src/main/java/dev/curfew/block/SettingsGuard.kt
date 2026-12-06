@@ -20,10 +20,11 @@ class SettingsGuard(context: Context) {
         null
     }
 
+    /** Never blank: a blank marker would match every page. */
     private fun settingsString(name: String, fallback: String, vararg args: Any): String {
-        val res = settings ?: return fallback.format(*args)
-        val id = res.getIdentifier(name, "string", SETTINGS_PACKAGE).takeIf { it != 0 } ?: return fallback.format(*args)
-        return runCatching { res.getString(id, *args) }.getOrDefault(fallback.format(*args))
+        val id = settings?.getIdentifier(name, "string", SETTINGS_PACKAGE) ?: 0
+        val found = if (id != 0) runCatching { settings?.getString(id, *args) }.getOrNull() else null
+        return found?.takeIf { it.isNotBlank() } ?: fallback.format(*args)
     }
 
     private val appLabel = context.getString(R.string.app_name)
@@ -41,6 +42,8 @@ class SettingsGuard(context: Context) {
     private val useSwitch = settingsString("accessibility_service_primary_switch_title", "Use %1\$s", appLabel)
 
     fun isProtectedPage(root: AccessibilityNodeInfo): Boolean {
+        // The active window can briefly belong to another app, whose text mustn't be judged.
+        if (root.packageName?.toString() != SETTINGS_PACKAGE) return false
         val texts = visibleTexts(root)
         fun shows(text: String) = texts.any { it.contains(text, ignoreCase = true) }
         val curfewAppPage = shows(appLabel) && (shows(forceStop) || shows(clearStorage))

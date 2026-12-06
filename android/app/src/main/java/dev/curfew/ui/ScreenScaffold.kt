@@ -3,6 +3,7 @@ package dev.curfew.ui
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
@@ -52,7 +53,7 @@ fun ScreenScaffold(
             if (banner != null) {
                 item {
                     Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer)) {
-                        Text(banner, Modifier.padding(16.dp), style = MaterialTheme.typography.bodyMedium)
+                        Text(banner, Modifier.fillMaxWidth().padding(20.dp), style = MaterialTheme.typography.bodyMedium)
                     }
                 }
             }

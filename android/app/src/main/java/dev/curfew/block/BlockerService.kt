@@ -40,7 +40,7 @@ class BlockerService : AccessibilityService() {
     private val handler = Handler(Looper.getMainLooper())
     private val alarms by lazy { getSystemService(AlarmManager::class.java) }
     private val repository get() = curfew.stateRepository
-    private lateinit var settingsGuard: SettingsGuard
+    private val settingsGuard by lazy { SettingsGuard(this) }
 
     // A listener alarm lives and dies with this process. Whenever the system restarts the
     // service, onServiceConnected plans the next boundary again.
@@ -49,7 +49,6 @@ class BlockerService : AccessibilityService() {
     private val onClockChanged = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) = recheck()
     }
-    private var clockReceiverRegistered = false
 
     /** Last app the user was looking at, so a boundary or clock change can block an app that's already open. */
     private var foregroundPackage: String? = null
@@ -57,8 +56,8 @@ class BlockerService : AccessibilityService() {
     private var watchingContent = false
     private val contentCheck = Runnable { enforce() }
 
-    override fun onServiceConnected() {
-        settingsGuard = SettingsGuard(this)
+    override fun onCreate() {
+        super.onCreate()
         registerReceiver(
             onClockChanged,
             IntentFilter().apply {
@@ -67,7 +66,11 @@ class BlockerService : AccessibilityService() {
             },
             RECEIVER_NOT_EXPORTED,
         )
-        clockReceiverRegistered = true
+    }
+
+    override fun onServiceConnected() {
+        // The system can restart the service while an app is already open: find out which.
+        resolveForeground.run()
         scope.launch {
             // Runs once the state has loaded, and again whenever it changes.
             repository.state.filterNotNull().collect { recheck() }
@@ -102,9 +105,10 @@ class BlockerService : AccessibilityService() {
 
     /** Called at every lock boundary, on clock changes and when the state changes. */
     private fun recheck() {
-        val state = repository.state.value ?: return
+        val stored = repository.state.value ?: return
         val clock = TrustedTime.clock(this)
-        if (state.settled(clock).refrozen(clock) != state) {
+        val state = stored.settled(clock).refrozen(clock)
+        if (state != stored) {
             // Recomputed on the latest state inside the transaction; the resulting state change
             // calls back into recheck(), which then finds nothing left to do.
             repository.update { it.settled(clock).refrozen(clock) }
@@ -126,14 +130,18 @@ class BlockerService : AccessibilityService() {
         watchContent((inChrome && locks.any { it.group.domains.isNotEmpty() }) || (inSettings && locks.isNotEmpty()))
         if (locks.isEmpty()) return
 
-        locks.firstOrNull { pkg in it.group.apps }?.let { return block(it) }
+        // With several matching groups, show the one that unlocks last.
+        locks.filter { pkg in it.group.apps }.maxByOrNull { it.until }?.let { return block(it) }
         if (inChrome) {
             val host = rootInActiveWindow?.let { ChromeGuard.currentHost(it, pkg) } ?: return
-            val lock = locks.firstOrNull { l -> l.group.domains.any { Domains.matches(host, it) } } ?: return
+            val lock = locks.filter { l -> l.group.domains.any { Domains.matches(host, it) } }
+                .maxByOrNull { it.until } ?: return
             // Leave the page first, so returning to Chrome doesn't land straight back on it.
             performGlobalAction(GLOBAL_ACTION_BACK)
             block(lock)
         } else if (inSettings && rootInActiveWindow?.let(settingsGuard::isProtectedPage) == true) {
+            // Back first, so reopening Settings doesn't land on the same page and bounce again.
+            performGlobalAction(GLOBAL_ACTION_BACK)
             performGlobalAction(GLOBAL_ACTION_HOME)
             val until = locks.maxOf { it.until }
             Toast.makeText(this, "This settings page is locked until ${formatTime(until)}", Toast.LENGTH_LONG).show()
@@ -195,7 +203,7 @@ class BlockerService : AccessibilityService() {
         handler.removeCallbacks(contentCheck)
         handler.removeCallbacks(resolveForeground)
         alarms.cancel(onBoundary)
-        if (clockReceiverRegistered) unregisterReceiver(onClockChanged)
+        unregisterReceiver(onClockChanged)
         super.onDestroy()
     }
 

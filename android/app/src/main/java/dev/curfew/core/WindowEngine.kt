@@ -22,8 +22,8 @@ data class GroupStatus(
 }
 
 /**
- * Turns the schedule + group rules into concrete lock windows. Pure and side-effect free so the
- * accessibility service can call it on every app switch and tests can pin down the edge cases.
+ * Turns the schedule + group rules into concrete lock windows. Pure and side-effect free, so
+ * tests can pin down the edge cases.
  */
 object WindowEngine {
 
@@ -80,15 +80,6 @@ object WindowEngine {
 
     fun statuses(config: Config, now: Instant, zone: ZoneId): List<GroupStatus> =
         config.groups.map { status(config, it, now, zone) }
-
-    /** The locked group containing [packageName], if any. With several, the one that unlocks last. */
-    fun lockFor(config: Config, packageName: String, now: Instant, zone: ZoneId): GroupStatus? =
-        config.groups
-            .asSequence()
-            .filter { packageName in it.apps }
-            .map { status(config, it, now, zone) }
-            .filter { it.locked }
-            .maxWithOrNull(compareBy { it.lockedUntil })
 
     /** The next moment any group locks or unlocks; the blocker re-checks the foreground app then. */
     fun nextBoundary(config: Config, now: Instant, zone: ZoneId): Instant? =

@@ -76,7 +76,7 @@ evening = [S − G.eveningMinutes, S)   if D.weekday ∈ G.eveningDays
 
 These apply once the app is armed:
 1. You can only edit settings while **no group is locked**. During a window, every edit screen is read-only and shows a "Locked until HH:MM" banner.
-2. Every edit becomes a **pending change** that takes effect at the **next local midnight**. A window already running at that moment keeps its fixed end time.
+2. Every edit becomes a **pending change** that takes effect at the **next local midnight**. That midnight is pinned as an exact moment when the edit is made, so switching time zones afterwards can't bring it forward. A window already running at that moment keeps its fixed end time.
 3. The home screen shows pending changes ("2 changes take effect tomorrow"). You can discard them before they apply.
 4. This covers schedules, groups, the weekly cap and the notification-silencing switch.
 5. Pauses have their own rules (§6).
@@ -114,7 +114,7 @@ Before arming, all edits apply immediately, so you can set the app up and try it
   - App info / storage: "Curfew" plus `force_stop` or `clear_user_data_text`.
   - Accessibility page: `accessibility_service_primary_switch_title` ("Use Curfew") or the service description.
   - Date & time: any of `date_time_auto`, `zone_auto_title`, `location_time_zone_detection_toggle_title`, `time_notifications_summary`. Which of these show depends on the page's state.
-- This may need adjusting after Android updates. Opening one of these screens goes home with a toast. Tamper events are logged from M5.
+- This may need adjusting after Android updates. Opening one of these screens goes Back, then Home, with a toast; going Back first means reopening Settings doesn't land on the same page. Tamper events are logged from M5.
 - **Not blocked:** the Device Admin settings. Deactivating Device Admin on its own doesn't stop enforcement (see §9.2).
 
 ### 5.5 Notification silencing (on by default, can be switched off)
@@ -137,7 +137,7 @@ Before arming, all edits apply immediately, so you can set the app up and try it
 - **Fixed windows:** when a window starts, the app records its end as both a wall-clock time and a `SystemClock.elapsedRealtime()` deadline. While that window runs, the elapsed-time deadline wins until the next reboot, so moving the clock forward doesn't end the lock.
 - **`ACTION_TIME_CHANGED` during a window:** logs a tamper event and keeps the elapsed-time deadline.
 - **`ACTION_TIMEZONE_CHANGED`:** the running window keeps its end time. Future windows are recalculated in the new time zone, so real travel just works.
-- **After a reboot:** windows are recalculated from the trusted time. An exact alarm, set on `BOOT_COMPLETED`, brings the timers back.
+- **After a reboot:** windows are recalculated from the trusted time. A running frozen lock uses its wall-clock end until the first check after the reboot, which re-pins it to the new boot's elapsed time. The service is rebound by the system after boot, and its alarm is planned again when it connects.
 
 ---
 
@@ -251,9 +251,9 @@ All stats are stored on the phone and kept for **90 days**.
 ## 12. Data model
 - **DataStore (`state.json`, serialised with kotlinx.serialization):** `AppState`
   - `active: Config { schedules[], groups[], weeklyCap, silenceNotifications }`
-  - `pending: Config?` with `pendingFromEpochDay`
+  - `pending: Config?` with `pendingFromEpochMilli` (the midnight it applies, as an instant)
   - `armed: Boolean`
-  - `frozen[]: { group snapshot, endEpochMilli, endElapsedMillis, bootCount }`. The group is a snapshot, so a group edited or deleted mid-window stays locked. Elapsed time is trusted within the same boot; after a reboot the wall-clock end is used.
+  - `frozen[]: { group snapshot, endEpochMilli, endElapsedMillis, bootCount }`. The group is a snapshot, so a group edited or deleted mid-window stays locked. Elapsed time is trusted within the same boot; after a reboot the wall-clock end is used until the lock is re-pinned to the new boot (§7). Locks are only frozen once armed, so setup-mode edits apply immediately (§4).
   - `pauses[]` (M4)
   - Version 0.1's `config.json` is migrated into `active` on first start.
 - **Room:**

@@ -93,23 +93,6 @@ class WindowEngineTest {
         assertEquals(at("2026-03-29T03:30"), status("2026-03-29T01:00", cfg).lockedUntil)
     }
 
-    @Test fun `lockFor only matches apps in a locked group`() {
-        val now = at("2026-12-07T09:00")
-        assertTrue(WindowEngine.lockFor(config, "com.instagram.android", now, zone) != null)
-        assertNull(WindowEngine.lockFor(config, "com.whatsapp", now, zone))
-        assertNull(WindowEngine.lockFor(config, "com.instagram.android", at("2026-12-07T12:00"), zone))
-    }
-
-    @Test fun `lockFor picks the group that unlocks last`() {
-        val long = Group("long", "Long", apps = setOf("com.instagram.android"), morningMinutes = 180)
-        val cfg = config.copy(groups = config.groups + long)
-        val lock = WindowEngine.lockFor(cfg, "com.instagram.android", at("2026-12-07T09:00"), zone)
-        assertEquals("long", lock?.group?.id)
-        assertEquals(at("2026-12-07T11:00"), lock?.lockedUntil)
-        // After the shorter window ends, the longer one still holds.
-        assertEquals("long", WindowEngine.lockFor(cfg, "com.instagram.android", at("2026-12-07T10:30"), zone)?.group?.id)
-    }
-
     @Test fun `next boundary is the earliest across groups`() {
         val other = Group("other", "Other", morningMinutes = 30, eveningMinutes = 0)
         val cfg = config.copy(groups = config.groups + other)

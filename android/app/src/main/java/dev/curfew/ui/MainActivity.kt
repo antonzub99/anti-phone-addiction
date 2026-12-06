@@ -39,8 +39,10 @@ class MainActivity : ComponentActivity() {
 @Composable
 private fun CurfewNav(repo: StateRepository) {
     val backStack = rememberNavBackStack(Home)
-    val state = repo.state.collectAsStateWithLifecycle().value ?: return
+    val stored = repo.state.collectAsStateWithLifecycle().value ?: return
     val clock = rememberClock(15.seconds)
+    // What the stored state means right now: the blocker only tidies it up at its next wake-up.
+    val state = stored.settled(clock)
     val edit: Edit? = if (state.canEdit(clock)) repo::edit else null
     val banner = editBanner(state, clock)
     // Editing screens show tomorrow's settings when changes are pending.

@@ -7,6 +7,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.items
@@ -26,7 +27,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LifecycleResumeEffect
@@ -58,9 +58,10 @@ fun HomeScreen(
     }
 
     val locks = state.activeLocks(clock).associateBy { it.group.id }
-    val config = state.effective(clock.today)
+    val config = state.effective(clock)
     val rows = config.groups.map { g ->
         GroupRow(
+            id = g.id,
             name = g.name,
             lockedUntil = locks[g.id]?.until,
             nextLockAt = WindowEngine.status(config, g, clock.now, clock.zone).nextLockAt,
@@ -69,33 +70,37 @@ fun HomeScreen(
         )
     } + locks.values.filter { config.group(it.group.id) == null }.map {
         // Deleted while its lock was running: it stays locked until the lock ends.
-        GroupRow(it.group.name, it.until, null, it.group.apps.size, it.group.domains.size)
+        GroupRow(it.group.id, it.group.name, it.until, null, it.group.apps.size, it.group.domains.size)
     }
 
     ScreenScaffold("Curfew") {
         if (!blockerOn) item { BlockerOffCard() }
         if (!adminOn) {
             item {
-                WarningCard(
+                MessageCard(
                     title = "Curfew can be force-stopped",
-                    text = "Make Curfew a device admin. Android then greys out its Force stop button " +
-                        "and won't uninstall it without deactivating it first.",
-                    action = "Protect",
-                ) { context.startActivity(AdminReceiver.activationIntent(context)) }
+                    text = "Make Curfew a device admin app. Android then greys out its Force stop button, " +
+                        "and won't uninstall it until you remove it from the device admin apps.",
+                    warning = true,
+                ) {
+                    Button(onClick = { context.startActivity(AdminReceiver.activationIntent(context)) }) { Text("Protect") }
+                }
             }
         }
         if (!state.armed) item { ArmCard(onArm) }
         if (state.pending != null) {
+            val canDiscard = state.canEdit(clock)
             item {
-                NoticeCard(
+                MessageCard(
                     title = "Changes take effect at midnight",
-                    text = "Your schedule and groups change tomorrow. Until then, today's settings stay in force.",
-                    action = "Discard changes".takeIf { state.canEdit(clock) },
-                    onAction = onDiscardPending,
-                )
+                    text = "You changed your schedule or groups. Until midnight, today's settings stay in force." +
+                        if (canDiscard) "" else " You can discard the changes once nothing is locked.",
+                ) {
+                    if (canDiscard) OutlinedButton(onClick = onDiscardPending) { Text("Discard changes") }
+                }
             }
         }
-        items(rows, key = { it.name + it.lockedUntil }) { GroupStatusCard(it, clock.now) }
+        items(rows, key = { it.id }) { GroupStatusCard(it, clock.now) }
         item {
             Card {
                 ListItem(
@@ -111,7 +116,7 @@ fun HomeScreen(
     }
 }
 
-private data class GroupRow(val name: String, val lockedUntil: Instant?, val nextLockAt: Instant?, val apps: Int, val sites: Int)
+private data class GroupRow(val id: String, val name: String, val lockedUntil: Instant?, val nextLockAt: Instant?, val apps: Int, val sites: Int)
 
 @Composable
 private fun GroupStatusCard(row: GroupRow, now: Instant) {
@@ -144,13 +149,13 @@ private fun GroupStatusCard(row: GroupRow, now: Instant) {
 @Composable
 private fun ArmCard(onArm: () -> Unit) {
     var confirm by rememberSaveable { mutableStateOf(false) }
-    NoticeCard(
+    MessageCard(
         title = "Setup mode",
         text = "Changes apply immediately while you set things up. When your schedule is right, arm Curfew: " +
-            "after that, settings can't be changed during a lock, and changes only take effect the next day.",
-        action = "Arm Curfew",
-        onAction = { confirm = true },
-    )
+            "after that, settings can't be changed during a lock, and changes only take effect at midnight.",
+    ) {
+        OutlinedButton(onClick = { confirm = true }) { Text("Arm Curfew") }
+    }
     if (confirm) {
         AlertDialog(
             onDismissRequest = { confirm = false },
@@ -172,24 +177,15 @@ private fun ArmCard(onArm: () -> Unit) {
     }
 }
 
+/** A notice with its actions underneath; a [warning] is something the user should fix. */
 @Composable
-private fun NoticeCard(title: String, text: String, action: String?, onAction: () -> Unit) {
-    Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer)) {
-        Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+private fun MessageCard(title: String, text: String, warning: Boolean = false, actions: @Composable RowScope.() -> Unit) {
+    val color = if (warning) MaterialTheme.colorScheme.errorContainer else MaterialTheme.colorScheme.secondaryContainer
+    Card(colors = CardDefaults.cardColors(containerColor = color)) {
+        Column(Modifier.fillMaxWidth().padding(20.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(title, style = MaterialTheme.typography.titleMedium)
             Text(text, style = MaterialTheme.typography.bodyMedium)
-            if (action != null) OutlinedButton(onClick = onAction) { Text(action) }
-        }
-    }
-}
-
-@Composable
-private fun WarningCard(title: String, text: String, action: String, onAction: () -> Unit) {
-    Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer)) {
-        Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text(title, style = MaterialTheme.typography.titleMedium)
-            Text(text, style = MaterialTheme.typography.bodyMedium)
-            Button(onClick = onAction) { Text(action) }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), content = actions)
         }
     }
 }
@@ -197,24 +193,17 @@ private fun WarningCard(title: String, text: String, action: String, onAction: (
 @Composable
 private fun BlockerOffCard() {
     val context = LocalContext.current
-    Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer)) {
-        Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text("Blocking is off", style = MaterialTheme.typography.titleMedium)
-            Text(
-                "Turn on Curfew in Accessibility settings. If its switch is greyed out, open App info, " +
-                    "tap ⋮ → Allow restricted settings, then try again.",
-                style = MaterialTheme.typography.bodyMedium,
+    MessageCard(
+        title = "Blocking is off",
+        text = "Turn on Curfew in Accessibility settings. If its switch is greyed out, open App info, " +
+            "tap ⋮ → Allow restricted settings, then try again.",
+        warning = true,
+    ) {
+        Button(onClick = { context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }) { Text("Accessibility") }
+        OutlinedButton(onClick = {
+            context.startActivity(
+                Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", context.packageName, null)),
             )
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Button(onClick = {
-                    context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
-                }) { Text("Accessibility") }
-                OutlinedButton(onClick = {
-                    context.startActivity(
-                        Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", context.packageName, null)),
-                    )
-                }) { Text("App info") }
-            }
-        }
+        }) { Text("App info") }
     }
 }
