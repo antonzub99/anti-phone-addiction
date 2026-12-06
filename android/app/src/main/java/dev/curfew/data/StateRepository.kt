@@ -19,6 +19,8 @@ import kotlinx.serialization.KSerializer
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
 import java.io.File
+import java.time.LocalDate
+import java.util.UUID
 import java.io.InputStream
 import java.io.OutputStream
 
@@ -47,6 +49,11 @@ class StateRepository(private val context: Context, private val scope: Coroutine
     fun discardPending() = update { it.discardPending(TrustedTime.clock(context)) }
 
     fun arm() = update { it.arm() }
+
+    fun addPause(start: LocalDate, end: LocalDate) =
+        update { it.addPause(TrustedTime.clock(context), UUID.randomUUID().toString(), start, end) }
+
+    fun endPause(id: String) = update { it.endPause(id) }
 
     /** Records an emergency unlock that the laptop's code has already authorised. */
     fun grantUnlock(groupId: String?, minutes: Int) = update { it.grantUnlock(TrustedTime.clock(context), groupId, minutes) }

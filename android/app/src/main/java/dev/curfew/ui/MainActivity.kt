@@ -26,6 +26,8 @@ import kotlin.time.Duration.Companion.seconds
 @Serializable private data class GroupEdit(val id: String) : NavKey
 @Serializable private data class AppPicker(val groupId: String) : NavKey
 @Serializable private data class Unlock(val groupId: String?) : NavKey
+@Serializable private data object Pauses : NavKey
+@Serializable private data object AppSettings : NavKey
 
 /** Applies a settings change; null when settings can't be changed right now (§4). */
 typealias Edit = ((Config) -> Config) -> Unit
@@ -76,8 +78,12 @@ private fun CurfewNav(repo: StateRepository, start: NavKey?) {
                     onOpenSchedule = { backStack.add(Schedules) },
                     onOpenGroups = { backStack.add(Groups) },
                     onOpenUnlock = { backStack.add(Unlock(null)) },
+                    onOpenPauses = { backStack.add(Pauses) },
+                    onOpenSettings = { backStack.add(AppSettings) },
                 )
             }
+            entry<Pauses> { PausesScreen(state, clock, onAdd = repo::addPause, onEnd = repo::endPause, onBack = back) }
+            entry<AppSettings> { SettingsScreen(draft, edit, banner, onBack = back) }
             entry<Unlock> { key -> UnlockScreen(state, clock, key.groupId, onGrant = repo::grantUnlock, onBack = back) }
             entry<Schedules> { ScheduleScreen(draft, edit, banner, onBack = back) }
             entry<Groups> { GroupsScreen(draft, edit, banner, onBack = back, onOpenGroup = { backStack.add(GroupEdit(it)) }) }

@@ -82,6 +82,17 @@ On the phone, tap **Scan code** on Curfew's **Pair your laptop** card and scan t
 
 You get 3 a week (Monday to Sunday). Settings stay locked during an unlock.
 
+## Notification access
+
+With notification silencing on (the default), the home screen asks for notification access:
+tap **Allow** and switch Curfew on. Locked apps' notifications then wait until the lock ends.
+You can switch silencing off under **Settings**.
+
+## Pauses
+
+For holidays or days off, open **Pauses** → **Add pause** and pick the days. Once armed, a pause
+must be booked at least a day ahead; you can cancel or end it at any time.
+
 ## Arm it
 
 While you set things up, Curfew is in **setup mode**: changes apply immediately. When your

@@ -53,6 +53,16 @@ data class FrozenLock(
     override val bootCount: Int,
 ) : PinnedEnd
 
+/**
+ * A pause (§6): nothing is locked from [startEpochMilli] until [endEpochMilli]. Both are pinned
+ * when the pause is created (local midnights at that time), so a later time-zone change can't
+ * move it.
+ */
+@Serializable
+data class Pause(val id: String, val startEpochMilli: Long, val endEpochMilli: Long) {
+    val interval: Interval get() = Interval(Instant.ofEpochMilli(startEpochMilli), Instant.ofEpochMilli(endEpochMilli))
+}
+
 /** An emergency unlock (§8) of one group, or of every group when [groupId] is null. */
 @Serializable
 data class UnlockGrant(
@@ -89,6 +99,7 @@ data class AppState(
     val armed: Boolean = false,
     val frozen: List<FrozenLock> = emptyList(),
     val unlocks: List<UnlockGrant> = emptyList(),
+    val pauses: List<Pause> = emptyList(),
     /** When each emergency unlock was granted (epoch millis), for the weekly cap. Kept for 90 days. */
     val unlockHistory: List<Long> = emptyList(),
 ) {
@@ -110,8 +121,50 @@ data class AppState(
             // Granted before a reboot: re-pin to this boot, as refrozen() does for locks.
             unlocks = unlocks.filter { it.isLive(clock) }.map { if (it.bootCount == clock.bootCount) it else it.repinned(clock) },
             unlockHistory = unlockHistory.filter { it >= historyStart },
+            pauses = pauses.filter { it.endEpochMilli > clock.now.toEpochMilli() },
         )
     }
+
+    private val pauseIntervals: List<Interval> get() = pauses.map { it.interval }
+
+    /** Whether any group (current, pending or frozen) contains [pkg]: a cheap check before reading the clock. */
+    fun mentionsApp(pkg: String): Boolean =
+        active.groups.any { pkg in it.apps } ||
+            pending?.groups.orEmpty().any { pkg in it.apps } ||
+            frozen.any { pkg in it.group.apps }
+
+    /** Every group's lock status from the schedule, with pauses applied (frozen locks and unlocks aside). */
+    fun statuses(clock: Clock): List<GroupStatus> =
+        WindowEngine.statuses(effective(clock), clock.now, clock.zone, pauseIntervals)
+
+    fun activePause(clock: Clock): Pause? = pauses.firstOrNull { clock.now in it.interval }
+
+    /**
+     * The first day a pause may start: once armed, its first midnight must be at least 24 hours
+     * away (§6). In setup mode, today.
+     */
+    fun earliestPauseStart(clock: Clock): LocalDate {
+        if (!armed) return clock.today
+        val notBefore = clock.now.plus(PAUSE_NOTICE)
+        var day = clock.today.plusDays(1)
+        while (day.atStartOfDay(clock.zone).toInstant().isBefore(notBefore)) day = day.plusDays(1)
+        return day
+    }
+
+    /** Pauses whole days [start]..[end] (inclusive). Refused during a lock or with too little notice. */
+    fun addPause(clock: Clock, id: String, start: LocalDate, end: LocalDate): AppState {
+        val s = settled(clock)
+        if (!s.canEdit(clock) || start.isBefore(s.earliestPauseStart(clock)) || end.isBefore(start)) return s
+        val pause = Pause(
+            id = id,
+            startEpochMilli = start.atStartOfDay(clock.zone).toInstant().toEpochMilli(),
+            endEpochMilli = end.plusDays(1).atStartOfDay(clock.zone).toInstant().toEpochMilli(),
+        )
+        return s.copy(pauses = (s.pauses + pause).sortedBy { it.startEpochMilli })
+    }
+
+    /** Cancels a future pause, or ends a running one now. Always allowed: it only makes things stricter. */
+    fun endPause(id: String): AppState = copy(pauses = pauses.filterNot { it.id == id })
 
     /**
      * The locks in force now, before emergency unlocks. These decide whether settings can be
@@ -119,7 +172,7 @@ data class AppState(
      * sites, not a way to switch Curfew off.
      */
     fun scheduledLocks(clock: Clock): List<ActiveLock> {
-        val computed = WindowEngine.statuses(effective(clock), clock.now, clock.zone)
+        val computed = statuses(clock)
             .mapNotNull { s -> s.lockedUntil?.let { ActiveLock(s.group, it) } }
         val held = frozen.filter { it.isLive(clock) }.map { ActiveLock(it.group, it.end(clock)) }
         return (computed + held)
@@ -141,7 +194,7 @@ data class AppState(
             // trusted only from the reboot until the first check after it.
             .map { if (it.bootCount == clock.bootCount) it else freeze(it.group, it.end(clock), clock) }
             .associateByTo(LinkedHashMap()) { it.group.id }
-        for (s in WindowEngine.statuses(effective(clock), clock.now, clock.zone)) {
+        for (s in statuses(clock)) {
             val until = s.lockedUntil ?: continue
             val old = byGroup[s.group.id]
             byGroup[s.group.id] = when {
@@ -215,7 +268,8 @@ data class AppState(
     /** The next moment anything about the locks can change: a window edge, a frozen lock or an unlock ending, pending changes applying. */
     fun nextBoundary(clock: Clock): Instant? {
         val candidates = buildList {
-            WindowEngine.nextBoundary(effective(clock), clock.now, clock.zone)?.let(::add)
+            WindowEngine.nextBoundary(effective(clock), clock.now, clock.zone, pauseIntervals)?.let(::add)
+            pauses.forEach { add(it.interval.start); add(it.interval.end) }
             frozen.filter { it.isLive(clock) }.forEach { add(it.end(clock)) }
             unlocks.filter { it.isLive(clock) }.forEach { add(it.end(clock)) }
             pendingFromEpochMilli?.let { add(Instant.ofEpochMilli(it)) }
@@ -230,6 +284,9 @@ data class AppState(
         bootCount = clock.bootCount,
     )
 }
+
+/** How far ahead a pause must be booked once armed (§6). */
+private val PAUSE_NOTICE: Duration = Duration.ofHours(24)
 
 /** How long unlock history is kept (§10). */
 private val HISTORY: Duration = Duration.ofDays(90)

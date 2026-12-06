@@ -119,14 +119,20 @@ Before arming, all edits apply immediately, so you can set the app up and try it
 
 ### 5.5 Notification silencing (on by default, can be switched off)
 - A `NotificationListenerService` that, while a group is locked, **snoozes** that group's apps' notifications until the window ends. Snoozed rather than cancelled, so you still see the DMs afterwards.
+- Ongoing notifications (music, calls, navigation) are left alone. Groups that are emergency-unlocked aren't silenced, but notifications already snoozed stay snoozed until the lock's end.
+- It sweeps the shade when the state changes and at every lock boundary (its own listener alarm), so a lock that starts with notifications showing silences them too.
+- Needs notification access (Settings → Notification read, reply & control), which the home screen asks for while silencing is on. Over adb: `cmd notification allow_listener dev.curfew/dev.curfew.notify.NotificationSilencer`.
+- The switch and the weekly cap live on the **Settings** screen and follow the §4 edit rules.
 
 ---
 
 ## 6. Pause (vacation and days off)
-- It is a span of whole days: a start date and an end date, both inclusive.
-- It must be **created at least 24 hours before it starts**, and only while nothing is locked.
+- It is a span of whole days: a start date and an end date, both inclusive. Its start and end are pinned as instants (local midnights) when it's booked, so a later time-zone change can't move it.
+- Once armed, its first midnight must be **at least 24 hours away** when it's booked (on a Sunday afternoon, Tuesday is the first day you can pick), and it can only be booked while nothing is locked. In setup mode it can start today.
+- Lock windows are clipped by the pause: a lock running when a pause starts ends at the pause's start.
 - There's no limit on length or frequency.
-- **Cancelling** a pause (or cutting it short) applies immediately and is allowed at any time, because it makes the lock stricter.
+- **Cancelling** a pause (or ending a running one) applies immediately and is allowed at any time, because it makes the lock stricter.
+- Home shows "Paused until …" while one runs. Booking uses a date-range picker that only offers allowed days.
 - It applies to all groups.
 - Sick days are not pauses. They go through an emergency unlock (§8) covering "All groups" for a long duration.
 
@@ -316,7 +322,7 @@ testvectors/    shared HMAC/encoding vectors used by Kotlin + Python tests
 1. **M1, core:** project skeleton, schedule and group model, window engine with tests, accessibility blocking of apps, block screen.
 2. **M2, safeguards:** Device Admin, edit rules (pending config, arming), clock and time-zone handling, blocked Settings screens. Done, together with Chrome domain blocking from M4.
 3. **M3, unlock:** CLI, pairing, the unlock flow, the weekly cap. Done.
-4. **M4, extras:** notification silencing, pauses.
+4. **M4, extras:** notification silencing, pauses. Done, with a Settings screen for the weekly cap and silencing.
 5. **M5, polish:** stats screen, setup wizard, `SETUP.md`, a release build.
 
 ---

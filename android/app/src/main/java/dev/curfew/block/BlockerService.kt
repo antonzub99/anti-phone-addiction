@@ -123,7 +123,7 @@ class BlockerService : AccessibilityService() {
         val inChrome = pkg in ChromeGuard.packages
         val inSettings = pkg == SettingsGuard.SETTINGS_PACKAGE
         // Most app switches are to apps nothing cares about: skip the clock lookup (a binder call).
-        if (!inChrome && !inSettings && state.mentions(pkg).not()) return watchContent(false)
+        if (!inChrome && !inSettings && !state.mentionsApp(pkg)) return watchContent(false)
 
         val clock = TrustedTime.clock(this)
         // Emergency unlocks open apps and sites, but the Settings pages that would switch Curfew
@@ -221,9 +221,3 @@ class BlockerService : AccessibilityService() {
         }
     }
 }
-
-/** Whether any group, current, pending or frozen, contains [pkg]. */
-private fun AppState.mentions(pkg: String): Boolean =
-    active.groups.any { pkg in it.apps } ||
-        pending?.groups.orEmpty().any { pkg in it.apps } ||
-        frozen.any { pkg in it.group.apps }

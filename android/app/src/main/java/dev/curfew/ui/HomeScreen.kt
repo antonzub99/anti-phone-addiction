@@ -36,8 +36,8 @@ import dev.curfew.admin.AdminReceiver
 import dev.curfew.block.BlockerService
 import dev.curfew.core.AppState
 import dev.curfew.core.Clock
-import dev.curfew.core.WindowEngine
 import dev.curfew.data.UnlockKey
+import dev.curfew.notify.NotificationSilencer
 import kotlinx.coroutines.launch
 import java.time.Instant
 
@@ -50,6 +50,8 @@ fun HomeScreen(
     onOpenSchedule: () -> Unit,
     onOpenGroups: () -> Unit,
     onOpenUnlock: () -> Unit,
+    onOpenPauses: () -> Unit,
+    onOpenSettings: () -> Unit,
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -58,7 +60,9 @@ fun HomeScreen(
     var blockerOn by remember { mutableStateOf(BlockerService.isEnabled(context)) }
     var adminOn by remember { mutableStateOf(AdminReceiver.isActive(context)) }
     var paired by remember { mutableStateOf(UnlockKey.isPaired()) }
+    var notificationAccess by remember { mutableStateOf(NotificationSilencer.isEnabled(context)) }
     LifecycleResumeEffect(Unit) {
+        notificationAccess = NotificationSilencer.isEnabled(context)
         blockerOn = BlockerService.isEnabled(context)
         adminOn = AdminReceiver.isActive(context)
         paired = UnlockKey.isPaired()
@@ -70,13 +74,14 @@ fun HomeScreen(
         state.unlocks.filter { it.isLive(clock) && it.covers(id) }.maxOf { it.end(clock) }
     }
     val config = state.effective(clock)
+    val statuses = state.statuses(clock).associateBy { it.group.id }
     val rows = config.groups.map { g ->
         GroupRow(
             id = g.id,
             name = g.name,
             lockedUntil = locks[g.id]?.until,
             unlockedUntil = unlocked[g.id],
-            nextLockAt = WindowEngine.status(config, g, clock.now, clock.zone).nextLockAt,
+            nextLockAt = statuses[g.id]?.nextLockAt,
             apps = g.apps.size,
             sites = g.domains.size,
         )
@@ -119,6 +124,35 @@ fun HomeScreen(
             }
         }
         if (!state.armed) item { ArmCard(onArm, paired) }
+        state.activePause(clock)?.let { pause ->
+            item {
+                MessageCard(
+                    title = "Paused until ${formatDayTime(pause.interval.end, clock.now)}",
+                    text = "Nothing is locked until then.",
+                ) {
+                    OutlinedButton(onClick = onOpenPauses) { Text("Manage pauses") }
+                }
+            }
+        }
+        if (config.silenceNotifications && !notificationAccess) {
+            item {
+                MessageCard(
+                    title = "Notifications aren't silenced",
+                    text = "Give Curfew notification access so locked apps' notifications wait until the lock ends. " +
+                        "You can also switch silencing off in Settings.",
+                    warning = true,
+                ) {
+                    Button(onClick = {
+                        context.startActivity(
+                            Intent(Settings.ACTION_NOTIFICATION_LISTENER_DETAIL_SETTINGS).putExtra(
+                                Settings.EXTRA_NOTIFICATION_LISTENER_COMPONENT_NAME,
+                                NotificationSilencer.component(context).flattenToString(),
+                            ),
+                        )
+                    }) { Text("Allow") }
+                }
+            }
+        }
         if (state.pending != null) {
             val canDiscard = state.canEdit(clock)
             item {
@@ -151,6 +185,14 @@ fun HomeScreen(
                         )
                     },
                 ) { Text("Emergency unlock") }
+                ListItem(
+                    modifier = Modifier.clickable(onClick = onOpenPauses),
+                    supportingContent = { Text("Days off and holidays with nothing locked") },
+                ) { Text("Pauses") }
+                ListItem(
+                    modifier = Modifier.clickable(onClick = onOpenSettings),
+                    supportingContent = { Text("Weekly unlocks, notification silencing") },
+                ) { Text("Settings") }
             }
         }
     }

@@ -9,6 +9,15 @@ import java.time.ZoneId
 /** Half-open time span [start, end). */
 data class Interval(val start: Instant, val end: Instant) {
     operator fun contains(t: Instant): Boolean = !t.isBefore(start) && t.isBefore(end)
+
+    /** What's left of this interval after cutting [other] out: zero, one or two pieces. */
+    operator fun minus(other: Interval): List<Interval> {
+        if (!other.start.isBefore(end) || !other.end.isAfter(start)) return listOf(this)
+        return buildList {
+            if (start.isBefore(other.start)) add(Interval(start, other.start))
+            if (other.end.isBefore(end)) add(Interval(other.end, end))
+        }
+    }
 }
 
 data class GroupStatus(
@@ -52,9 +61,10 @@ object WindowEngine {
 
     /**
      * Windows for [group] around [now], merged so that overlapping or touching windows form one
-     * continuous lock. Covers yesterday (its night may spill past midnight) through the next week.
+     * continuous lock, with [pauses] cut out. Covers yesterday (its night may spill past midnight)
+     * through the next week.
      */
-    private fun mergedWindows(config: Config, group: Group, now: Instant, zone: ZoneId): List<Interval> {
+    private fun mergedWindows(config: Config, group: Group, now: Instant, zone: ZoneId, pauses: List<Interval>): List<Interval> {
         val today = now.atZone(zone).toLocalDate()
         val raw = (-1L..LOOKAHEAD_DAYS)
             .flatMap { windowsFor(config, group, today.plusDays(it), zone) }
@@ -68,22 +78,22 @@ object WindowEngine {
                 merged += w
             }
         }
-        return merged
+        return pauses.fold(merged as List<Interval>) { windows, pause -> windows.flatMap { it - pause } }
     }
 
-    fun status(config: Config, group: Group, now: Instant, zone: ZoneId): GroupStatus {
-        val windows = mergedWindows(config, group, now, zone)
+    fun status(config: Config, group: Group, now: Instant, zone: ZoneId, pauses: List<Interval> = emptyList()): GroupStatus {
+        val windows = mergedWindows(config, group, now, zone, pauses)
         val current = windows.firstOrNull { now in it }
         val next = if (current == null) windows.firstOrNull { it.start.isAfter(now) } else null
         return GroupStatus(group, current?.end, next?.start)
     }
 
-    fun statuses(config: Config, now: Instant, zone: ZoneId): List<GroupStatus> =
-        config.groups.map { status(config, it, now, zone) }
+    fun statuses(config: Config, now: Instant, zone: ZoneId, pauses: List<Interval> = emptyList()): List<GroupStatus> =
+        config.groups.map { status(config, it, now, zone, pauses) }
 
     /** The next moment any group locks or unlocks; the blocker re-checks the foreground app then. */
-    fun nextBoundary(config: Config, now: Instant, zone: ZoneId): Instant? =
-        statuses(config, now, zone).mapNotNull { it.lockedUntil ?: it.nextLockAt }.minOrNull()
+    fun nextBoundary(config: Config, now: Instant, zone: ZoneId, pauses: List<Interval> = emptyList()): Instant? =
+        statuses(config, now, zone, pauses).mapNotNull { it.lockedUntil ?: it.nextLockAt }.minOrNull()
 
     private fun LocalDate.atMinute(minuteOfDay: Int, zone: ZoneId): Instant =
         atTime(LocalTime.ofSecondOfDay(minuteOfDay.mod(24 * 60) * 60L)).atZone(zone).toInstant()

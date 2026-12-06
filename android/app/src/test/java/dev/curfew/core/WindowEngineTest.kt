@@ -104,4 +104,21 @@ class WindowEngineTest {
         assertEquals(at("2026-12-07T10:00"), WindowEngine.nextBoundary(config, at("2026-12-07T09:00"), zone))
         assertEquals(at("2026-12-07T22:00"), WindowEngine.nextBoundary(config, at("2026-12-07T12:00"), zone))
     }
+
+    @Test fun `interval minus cuts out the overlap`() {
+        val w = Interval(at("2026-12-07T08:00"), at("2026-12-07T10:00"))
+        assertEquals(listOf(w), w - Interval(at("2026-12-07T10:00"), at("2026-12-07T11:00")))
+        assertEquals(emptyList<Interval>(), w - Interval(at("2026-12-07T07:00"), at("2026-12-07T11:00")))
+        assertEquals(
+            listOf(Interval(at("2026-12-07T08:00"), at("2026-12-07T08:30")), Interval(at("2026-12-07T09:00"), at("2026-12-07T10:00"))),
+            w - Interval(at("2026-12-07T08:30"), at("2026-12-07T09:00")),
+        )
+    }
+
+    @Test fun `a pause starting mid-window ends the lock early`() {
+        val pause = Interval(at("2026-12-07T09:00"), at("2026-12-08T00:00"))
+        val s = WindowEngine.status(config, config.groups.single(), at("2026-12-07T08:30"), zone, listOf(pause))
+        assertEquals(at("2026-12-07T09:00"), s.lockedUntil)
+        assertEquals(at("2026-12-08T08:00"), WindowEngine.status(config, config.groups.single(), at("2026-12-07T12:00"), zone, listOf(pause)).nextLockAt)
+    }
 }

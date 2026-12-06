@@ -5,6 +5,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.ZoneId
 
@@ -259,5 +260,48 @@ class AppStateTest {
     @Test fun `next boundary includes an unlock ending`() {
         val s = armed.grantUnlock(clock("2026-12-07T09:00"), "social", 10)
         assertEquals(at("2026-12-07T09:10"), s.nextBoundary(clock("2026-12-07T09:01")))
+    }
+
+    @Test fun `a pause lifts every lock between its midnights`() {
+        // Booked on Monday noon for Wednesday 9–Thursday 10 December.
+        val s = armed.addPause(clock("2026-12-07T12:00"), "p", LocalDate.parse("2026-12-09"), LocalDate.parse("2026-12-10"))
+        assertEquals(1, s.pauses.size)
+        assertTrue(s.activeLocks(clock("2026-12-09T09:00")).isEmpty())
+        assertTrue(s.activeLocks(clock("2026-12-10T23:00")).isEmpty())
+        assertTrue(s.activeLocks(clock("2026-12-11T09:00")).isNotEmpty())
+        // Tuesday's evening lock runs until midnight, when the pause starts.
+        assertEquals(at("2026-12-09T00:00"), s.activeLocks(clock("2026-12-08T23:00")).single().until)
+    }
+
+    @Test fun `once armed, a pause needs 24 hours notice`() {
+        val c = clock("2026-12-07T12:00")
+        assertEquals(LocalDate.parse("2026-12-09"), armed.earliestPauseStart(c))
+        assertEquals(armed, armed.addPause(c, "p", LocalDate.parse("2026-12-08"), LocalDate.parse("2026-12-08")))
+        assertEquals(LocalDate.parse("2026-12-07"), AppState(active = config).earliestPauseStart(c))
+    }
+
+    @Test fun `pauses can't be added during a lock but can always be ended`() {
+        val booked = armed.addPause(clock("2026-12-07T12:00"), "p", LocalDate.parse("2026-12-09"), LocalDate.parse("2026-12-09"))
+        assertEquals(booked, booked.addPause(clock("2026-12-07T22:30"), "q", LocalDate.parse("2026-12-12"), LocalDate.parse("2026-12-12")))
+        assertTrue(booked.endPause("p").pauses.isEmpty())
+        // Ending a running pause brings the lock back at once.
+        assertTrue(booked.endPause("p").activeLocks(clock("2026-12-09T09:00")).isNotEmpty())
+    }
+
+    @Test fun `a time-zone change doesn't move a pause`() {
+        val s = armed.addPause(clock("2026-12-07T12:00"), "p", LocalDate.parse("2026-12-09"), LocalDate.parse("2026-12-09"))
+        // 23:30 Tuesday in Berlin is already Wednesday in Kiritimati, but the pause hasn't started.
+        val kiritimati = Clock(at("2026-12-08T23:30"), ZoneId.of("Pacific/Kiritimati"), 0, 1)
+        assertEquals(null, s.activePause(kiritimati))
+    }
+
+    @Test fun `next boundary includes a pause ending beyond the lookahead`() {
+        val s = armed.copy(active = config).addPause(clock("2026-12-07T12:00"), "p", LocalDate.parse("2026-12-09"), LocalDate.parse("2026-12-30"))
+        assertEquals(at("2026-12-31T00:00"), s.nextBoundary(clock("2026-12-20T12:00")))
+    }
+
+    @Test fun `ended pauses are dropped when settling`() {
+        val s = armed.addPause(clock("2026-12-07T12:00"), "p", LocalDate.parse("2026-12-09"), LocalDate.parse("2026-12-09"))
+        assertTrue(s.settled(clock("2026-12-10T00:00")).pauses.isEmpty())
     }
 }
