@@ -145,14 +145,15 @@ Before arming, all edits apply immediately, so you can set the app up and try it
 
 ### 8.1 Pairing (once, during setup)
 1. On the Mac, `curfew pair` generates a random 256-bit secret and stores it in the macOS Keychain. It prints a QR code in the terminal containing `curfew://pair?v=1&k=<base32 secret>`.
-2. The phone scans it with Google's code-scanner module, which needs no camera permission.
+2. The phone scans it with Google's code-scanner module (`play-services-code-scanner`), which runs inside Google Play services and needs no camera permission. The library's `INTERNET` and `ACCESS_NETWORK_STATE` permissions (only for Google's usage logging) are removed from the manifest, so Curfew still has no network access.
 3. The phone imports the secret into the **Android Keystore** as a key that can't be exported. The app never shows or exports it again.
-4. Pairing only happens during setup. Re-pairing means reinstalling (§9.3).
+4. Pairing only happens during setup (the home screen offers it only before arming). Re-pairing means reinstalling (§9.3). Arming without a paired laptop warns that there will be no emergency unlocks.
 
 ### 8.2 Unlock flow
 1. On the phone, open **Emergency unlock**, from the block screen or from home. Pick a group or **All groups**.
    - This is refused if the weekly cap is used up.
    - It is refused if the chosen group isn't currently locked.
+   - The block screen links here with "Emergency unlock · N of M left this week", preselecting its group.
 2. The phone generates a 48-bit random nonce and shows it as a 10-character Crockford base32 challenge, e.g. `K7QM2-FXA9P`. The challenge is valid for **5 minutes**.
 3. On the Mac, run `curfew unlock K7QM2-FXA9P [--minutes N]`. N defaults to **10**, which you can change with `curfew config set default-minutes N`. The allowed range is 1 to 1440.
 4. The CLI prints a 12-character response:
@@ -162,12 +163,16 @@ Before arming, all edits apply immediately, so you can set the app up and try it
 5. You type the response into the phone. The phone recomputes the HMAC with the Keystore key.
    - The nonce works only once.
    - Three wrong entries cancel the challenge, and you need a new one.
+   - The challenge lives only on the unlock screen; leaving it means starting over.
 6. On success, the chosen group (or all groups) unlocks for N minutes. This uses one of the weekly unlocks and is logged.
+   - The unlock's end is pinned like a frozen lock (§7): changing the clock can't stretch it.
+   - An unlock opens apps and sites only. Settings stay read-only and the protective Settings pages (§5.4) stay guarded until the scheduled lock ends, so an unlock can't be used to switch Curfew off.
+   - Home shows the group as "Emergency unlock until HH:MM".
 
 ### 8.3 Weekly cap
 - The default is **3** per week. A week runs from Monday 00:00 to Sunday 24:00, local time.
 - A use is counted only when an unlock succeeds.
-- The cap can be changed in settings, under the §4 edit rules (pending until the next day).
+- The cap can be changed in settings, under the §4 edit rules (pending until the next day). The settings screen for it comes in M5; until then it stays at 3.
 - Unused unlocks don't carry over to the next week.
 
 ### 8.4 The CLI (`cli/curfew`)
@@ -177,8 +182,9 @@ Before arming, all edits apply immediately, so you can set the app up and try it
   - `pair [--force]`
   - `unlock <challenge> [--minutes N]`
   - `config get|set default-minutes N`
-- The secret lives in the Keychain (service `curfew`), and settings in `~/.config/curfew/config.json`.
-- Test vectors are shared between the Kotlin and Python implementations so the two can't drift apart.
+- The secret lives in the Keychain (service `curfew-unlock`, account `curfew`), and settings in `~/.config/curfew/config.json`.
+- `make cli-install` links it into Homebrew's `bin` and installs `qrencode`. `make test` also runs its tests.
+- Test vectors (`testvectors/unlock.json`) are shared between the Kotlin and Python implementations so the two can't drift apart.
 
 ---
 
@@ -309,7 +315,7 @@ testvectors/    shared HMAC/encoding vectors used by Kotlin + Python tests
 ## 16. Milestones
 1. **M1, core:** project skeleton, schedule and group model, window engine with tests, accessibility blocking of apps, block screen.
 2. **M2, safeguards:** Device Admin, edit rules (pending config, arming), clock and time-zone handling, blocked Settings screens. Done, together with Chrome domain blocking from M4.
-3. **M3, unlock:** CLI, pairing, the unlock flow, the weekly cap.
+3. **M3, unlock:** CLI, pairing, the unlock flow, the weekly cap. Done.
 4. **M4, extras:** notification silencing, pauses.
 5. **M5, polish:** stats screen, setup wizard, `SETUP.md`, a release build.
 

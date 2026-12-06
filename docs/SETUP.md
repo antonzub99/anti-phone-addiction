@@ -62,6 +62,26 @@ adb shell dpm set-active-admin dev.curfew/.admin.AdminReceiver
 Force-stopping Curfew switches blocking off until you turn the Accessibility switch off and on
 again, so do this step.
 
+## Pair your laptop (for emergency unlocks)
+
+Do this before arming: pairing is only possible in setup mode.
+
+```sh
+make cli-install   # puts `curfew` on your PATH and installs qrencode
+curfew pair        # saves a secret in your Keychain and shows a QR code
+```
+
+On the phone, tap **Scan code** on Curfew's **Pair your laptop** card and scan the QR code.
+
+### Using an emergency unlock
+
+1. On the block screen, tap **Emergency unlock**. You can also use **Emergency unlock** on Curfew's home screen.
+2. Pick the group (or all locked groups) and tap **Get code**.
+3. On the Mac, run the command shown, for example `curfew unlock K7QM2-FXA9P`. Add `-m 30` for 30 minutes; the default is 10, which you can change with `curfew config set default-minutes 15`.
+4. Type the 12-character answer on the phone.
+
+You get 3 a week (Monday to Sunday). Settings stay locked during an unlock.
+
 ## Arm it
 
 While you set things up, Curfew is in **setup mode**: changes apply immediately. When your

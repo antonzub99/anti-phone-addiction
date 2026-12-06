@@ -1,5 +1,7 @@
 package dev.curfew.ui
 
+import android.content.Context
+import android.content.Intent
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -23,6 +25,7 @@ import kotlin.time.Duration.Companion.seconds
 @Serializable private data object Groups : NavKey
 @Serializable private data class GroupEdit(val id: String) : NavKey
 @Serializable private data class AppPicker(val groupId: String) : NavKey
+@Serializable private data class Unlock(val groupId: String?) : NavKey
 
 /** Applies a settings change; null when settings can't be changed right now (§4). */
 typealias Edit = ((Config) -> Config) -> Unit
@@ -31,14 +34,26 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        setContent { CurfewTheme { CurfewNav(curfew.stateRepository) } }
+        val unlockGroup = intent.getStringExtra(EXTRA_UNLOCK_GROUP)
+        val openUnlock = intent.hasExtra(EXTRA_UNLOCK_GROUP)
+        setContent { CurfewTheme { CurfewNav(curfew.stateRepository, if (openUnlock) Unlock(unlockGroup.takeIf { it != "" }) else null) } }
+    }
+
+    companion object {
+        private const val EXTRA_UNLOCK_GROUP = "unlock_group"
+
+        /** Opens Curfew straight on the emergency-unlock screen for [groupId] (from the block screen). */
+        fun unlockIntent(context: Context, groupId: String?): Intent =
+            Intent(context, MainActivity::class.java)
+                .putExtra(EXTRA_UNLOCK_GROUP, groupId.orEmpty())
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
     }
 }
 
 /** Collects the state once and hands it down, so no screen ever sees a not-yet-loaded state. */
 @Composable
-private fun CurfewNav(repo: StateRepository) {
-    val backStack = rememberNavBackStack(Home)
+private fun CurfewNav(repo: StateRepository, start: NavKey?) {
+    val backStack = if (start != null) rememberNavBackStack(Home, start) else rememberNavBackStack(Home)
     val stored = repo.state.collectAsStateWithLifecycle().value ?: return
     val clock = rememberClock(15.seconds)
     // What the stored state means right now: the blocker only tidies it up at its next wake-up.
@@ -60,8 +75,10 @@ private fun CurfewNav(repo: StateRepository) {
                     onDiscardPending = repo::discardPending,
                     onOpenSchedule = { backStack.add(Schedules) },
                     onOpenGroups = { backStack.add(Groups) },
+                    onOpenUnlock = { backStack.add(Unlock(null)) },
                 )
             }
+            entry<Unlock> { key -> UnlockScreen(state, clock, key.groupId, onGrant = repo::grantUnlock, onBack = back) }
             entry<Schedules> { ScheduleScreen(draft, edit, banner, onBack = back) }
             entry<Groups> { GroupsScreen(draft, edit, banner, onBack = back, onOpenGroup = { backStack.add(GroupEdit(it)) }) }
             // A group is missing only for a moment: just after "Add group" or just after deleting it.

@@ -1,0 +1,37 @@
+{
+  "comment": "Shared by UnlockCodeTest.kt and cli/test_curfew.py so the phone and the CLI can't drift apart.",
+  "pairing": {
+    "secret": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+    "uri": "curfew://pair?v=1&k=000G40R40M30E209185GR38E1W8124GK2GAHC5RR34D1P70X3RFG"
+  },
+  "cases": [
+    {
+      "secret": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+      "nonce": "000000000000",
+      "minutes": 10,
+      "challenge": "00000-00000",
+      "response": "0058-K3VX-0800"
+    },
+    {
+      "secret": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+      "nonce": "ffffffffffff",
+      "minutes": 1440,
+      "challenge": "ZZZZZ-ZZZZW",
+      "response": "0PG0-KJ78-WT9G"
+    },
+    {
+      "secret": "8f8f8f8f8f8f8f8f8f8f8f8f8f8f8f8f8f8f8f8f8f8f8f8f8f8f8f8f8f8f8f8f",
+      "nonce": "0123456789ab",
+      "minutes": 1,
+      "challenge": "04HMA-SW9NC",
+      "response": "000S-TPT0-48GG"
+    },
+    {
+      "secret": "c0ffeec0ffeec0ffeec0ffeec0ffeec0ffeec0ffeec0ffeec0ffeec0ffeec0ff",
+      "nonce": "deadbeef0042",
+      "minutes": 90,
+      "challenge": "VTPVX-VR088",
+      "response": "01DE-X199-GTW0"
+    }
+  ]
+}

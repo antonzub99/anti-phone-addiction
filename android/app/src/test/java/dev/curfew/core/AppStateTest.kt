@@ -218,4 +218,46 @@ class AppStateTest {
         val later = Clock(at("2026-12-07T09:35"), berlin, elapsedMillis = 60_000 + 5 * 60_000L, bootCount = 2)
         assertEquals(repinned, repinned.refrozen(later))
     }
+
+    @Test fun `an unlock opens the group but keeps settings locked`() {
+        val c = clock("2026-12-07T09:00")
+        val s = armed.grantUnlock(c, "social", 10)
+        assertTrue(s.activeLocks(clock("2026-12-07T09:05")).isEmpty())
+        assertFalse(s.canEdit(clock("2026-12-07T09:05")))
+        assertEquals(1, s.scheduledLocks(clock("2026-12-07T09:05")).size)
+        assertEquals(1, s.activeLocks(clock("2026-12-07T09:10")).size)
+    }
+
+    @Test fun `an unlock can't be stretched by moving the clock`() {
+        val s = armed.grantUnlock(clock("2026-12-07T09:00"), null, 10)
+        // Wall clock set back 30 minutes, but 11 real minutes have passed.
+        val setBack = clock("2026-12-07T08:41", shiftMillis = -40 * 60_000L)
+        assertTrue(s.unlocks.none { it.isLive(setBack) })
+    }
+
+    @Test fun `unlocks are refused when nothing is locked or the week's cap is used`() {
+        assertEquals(armed, armed.grantUnlock(clock("2026-12-07T12:00"), "social", 10))
+        var s = armed
+        repeat(3) { i -> s = s.grantUnlock(clock("2026-12-07T09:0$i"), "social", 1) }
+        assertEquals(3, s.unlockHistory.size)
+        assertEquals(0, s.unlocksLeft(clock("2026-12-07T09:30")))
+        assertEquals(s.settled(clock("2026-12-07T09:30")), s.grantUnlock(clock("2026-12-07T09:30"), "social", 1))
+    }
+
+    @Test fun `the cap resets on Monday`() {
+        var s = armed
+        // Sunday 2026-12-13, evening lock.
+        repeat(3) { i -> s = s.grantUnlock(clock("2026-12-13T22:0$i"), "social", 1) }
+        assertEquals(0, s.unlocksLeft(clock("2026-12-13T23:00")))
+        assertEquals(3, s.unlocksLeft(clock("2026-12-14T09:00")))
+    }
+
+    @Test fun `an unlock of a group that isn't locked is refused`() {
+        assertEquals(armed, armed.grantUnlock(clock("2026-12-07T09:00"), "other", 10))
+    }
+
+    @Test fun `next boundary includes an unlock ending`() {
+        val s = armed.grantUnlock(clock("2026-12-07T09:00"), "social", 10)
+        assertEquals(at("2026-12-07T09:10"), s.nextBoundary(clock("2026-12-07T09:01")))
+    }
 }

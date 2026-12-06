@@ -17,6 +17,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -28,16 +29,22 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import dev.curfew.curfew
 import dev.curfew.ui.CurfewTheme
+import dev.curfew.ui.MainActivity
+import dev.curfew.ui.rememberClock
 import dev.curfew.ui.formatTime
 import dev.curfew.ui.rememberNow
 import java.time.Duration
 import java.time.Instant
+import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
 
 /** Full-screen cover shown over a blocked app. Leaving it always goes to the home screen. */
 class BlockActivity : ComponentActivity() {
 
+    private var groupId by mutableStateOf("")
     private var groupName by mutableStateOf("")
     private var until by mutableStateOf(Instant.EPOCH)
 
@@ -50,7 +57,20 @@ class BlockActivity : ComponentActivity() {
         })
         setContent {
             CurfewTheme {
-                BlockScreen(groupName, until, onGoHome = ::goHome, onExpired = ::finish)
+                val state = curfew.stateRepository.state.collectAsStateWithLifecycle().value
+                val clock = rememberClock(1.minutes)
+                BlockScreen(
+                    groupName,
+                    until,
+                    unlocksLeft = state?.unlocksLeft(clock),
+                    weeklyCap = state?.effective(clock)?.weeklyCap,
+                    onGoHome = ::goHome,
+                    onEmergencyUnlock = {
+                        startActivity(MainActivity.unlockIntent(this, groupId))
+                        finish()
+                    },
+                    onExpired = ::finish,
+                )
             }
         }
     }
@@ -63,6 +83,7 @@ class BlockActivity : ComponentActivity() {
     }
 
     private fun readExtras(intent: Intent) {
+        groupId = intent.getStringExtra(EXTRA_GROUP_ID).orEmpty()
         groupName = intent.getStringExtra(EXTRA_GROUP).orEmpty()
         until = Instant.ofEpochMilli(intent.getLongExtra(EXTRA_UNTIL, 0))
     }
@@ -73,12 +94,14 @@ class BlockActivity : ComponentActivity() {
     }
 
     companion object {
+        private const val EXTRA_GROUP_ID = "group_id"
         private const val EXTRA_GROUP = "group"
         private const val EXTRA_UNTIL = "until"
 
-        fun show(context: Context, groupName: String, until: Instant) {
+        fun show(context: Context, groupId: String, groupName: String, until: Instant) {
             context.startActivity(
                 Intent(context, BlockActivity::class.java)
+                    .putExtra(EXTRA_GROUP_ID, groupId)
                     .putExtra(EXTRA_GROUP, groupName)
                     .putExtra(EXTRA_UNTIL, until.toEpochMilli())
                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_ANIMATION),
@@ -88,7 +111,15 @@ class BlockActivity : ComponentActivity() {
 }
 
 @Composable
-private fun BlockScreen(groupName: String, until: Instant, onGoHome: () -> Unit, onExpired: () -> Unit) {
+private fun BlockScreen(
+    groupName: String,
+    until: Instant,
+    unlocksLeft: Int?,
+    weeklyCap: Int?,
+    onGoHome: () -> Unit,
+    onEmergencyUnlock: () -> Unit,
+    onExpired: () -> Unit,
+) {
     val now by rememberNow(1.seconds)
     val remaining = Duration.between(now, until)
     val expired = !now.isBefore(until)
@@ -116,6 +147,17 @@ private fun BlockScreen(groupName: String, until: Instant, onGoHome: () -> Unit,
             )
             Spacer(Modifier.height(48.dp))
             Button(onClick = onGoHome) { Text("Go home") }
+            if (unlocksLeft != null && weeklyCap != null) {
+                Spacer(Modifier.height(24.dp))
+                // Deliberately quiet: it's there for real emergencies.
+                TextButton(onClick = onEmergencyUnlock) {
+                    Text(
+                        "Emergency unlock · $unlocksLeft of $weeklyCap left this week",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
         }
     }
 }

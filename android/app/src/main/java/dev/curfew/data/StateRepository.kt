@@ -47,6 +47,9 @@ class StateRepository(private val context: Context, private val scope: Coroutine
     fun discardPending() = update { it.discardPending(TrustedTime.clock(context)) }
 
     fun arm() = update { it.arm() }
+
+    /** Records an emergency unlock that the laptop's code has already authorised. */
+    fun grantUnlock(groupId: String?, minutes: Int) = update { it.grantUnlock(TrustedTime.clock(context), groupId, minutes) }
 }
 
 private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }

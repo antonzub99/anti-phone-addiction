@@ -3,6 +3,7 @@ package dev.curfew.ui
 import android.content.Intent
 import android.net.Uri
 import android.provider.Settings
+import android.widget.Toast
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -24,6 +25,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
@@ -35,6 +37,8 @@ import dev.curfew.block.BlockerService
 import dev.curfew.core.AppState
 import dev.curfew.core.Clock
 import dev.curfew.core.WindowEngine
+import dev.curfew.data.UnlockKey
+import kotlinx.coroutines.launch
 import java.time.Instant
 
 @Composable
@@ -45,32 +49,40 @@ fun HomeScreen(
     onDiscardPending: () -> Unit,
     onOpenSchedule: () -> Unit,
     onOpenGroups: () -> Unit,
+    onOpenUnlock: () -> Unit,
 ) {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
 
     // Both can be switched off in Settings while Curfew is in the background.
     var blockerOn by remember { mutableStateOf(BlockerService.isEnabled(context)) }
     var adminOn by remember { mutableStateOf(AdminReceiver.isActive(context)) }
+    var paired by remember { mutableStateOf(UnlockKey.isPaired()) }
     LifecycleResumeEffect(Unit) {
         blockerOn = BlockerService.isEnabled(context)
         adminOn = AdminReceiver.isActive(context)
+        paired = UnlockKey.isPaired()
         onPauseOrDispose { }
     }
 
     val locks = state.activeLocks(clock).associateBy { it.group.id }
+    val unlocked = state.scheduledLocks(clock).map { it.group.id }.filter { it !in locks }.associateWith { id ->
+        state.unlocks.filter { it.isLive(clock) && it.covers(id) }.maxOf { it.end(clock) }
+    }
     val config = state.effective(clock)
     val rows = config.groups.map { g ->
         GroupRow(
             id = g.id,
             name = g.name,
             lockedUntil = locks[g.id]?.until,
+            unlockedUntil = unlocked[g.id],
             nextLockAt = WindowEngine.status(config, g, clock.now, clock.zone).nextLockAt,
             apps = g.apps.size,
             sites = g.domains.size,
         )
     } + locks.values.filter { config.group(it.group.id) == null }.map {
         // Deleted while its lock was running: it stays locked until the lock ends.
-        GroupRow(it.group.id, it.group.name, it.until, null, it.group.apps.size, it.group.domains.size)
+        GroupRow(it.group.id, it.group.name, it.until, null, null, it.group.apps.size, it.group.domains.size)
     }
 
     ScreenScaffold("Curfew") {
@@ -87,7 +99,26 @@ fun HomeScreen(
                 }
             }
         }
-        if (!state.armed) item { ArmCard(onArm) }
+        if (!paired && !state.armed) {
+            item {
+                MessageCard(
+                    title = "Pair your laptop",
+                    text = "Emergency unlocks need a code from your Mac. On the Mac, run `curfew pair`, " +
+                        "then scan the QR code it shows. You can only pair in setup mode.",
+                ) {
+                    Button(onClick = {
+                        scanPairingCode(context) { result ->
+                            scope.launch {
+                                val outcome = pairWith(result)
+                                paired = UnlockKey.isPaired()
+                                Toast.makeText(context, outcome, Toast.LENGTH_LONG).show()
+                            }
+                        }
+                    }) { Text("Scan code") }
+                }
+            }
+        }
+        if (!state.armed) item { ArmCard(onArm, paired) }
         if (state.pending != null) {
             val canDiscard = state.canEdit(clock)
             item {
@@ -111,12 +142,30 @@ fun HomeScreen(
                     modifier = Modifier.clickable(onClick = onOpenGroups),
                     supportingContent = { Text("Which apps and websites are locked, and for how long") },
                 ) { Text("Groups") }
+                ListItem(
+                    modifier = Modifier.clickable(onClick = onOpenUnlock),
+                    supportingContent = {
+                        Text(
+                            if (paired) "${state.unlocksLeft(clock)} of ${config.weeklyCap} left this week · needs your laptop"
+                            else "Not available: no laptop paired",
+                        )
+                    },
+                ) { Text("Emergency unlock") }
             }
         }
     }
 }
 
-private data class GroupRow(val id: String, val name: String, val lockedUntil: Instant?, val nextLockAt: Instant?, val apps: Int, val sites: Int)
+private data class GroupRow(
+    val id: String,
+    val name: String,
+    val lockedUntil: Instant?,
+    /** End of an emergency unlock that is opening this group during a scheduled lock. */
+    val unlockedUntil: Instant?,
+    val nextLockAt: Instant?,
+    val apps: Int,
+    val sites: Int,
+)
 
 @Composable
 private fun GroupStatusCard(row: GroupRow, now: Instant) {
@@ -132,6 +181,7 @@ private fun GroupStatusCard(row: GroupRow, now: Instant) {
             Text(
                 when {
                     row.lockedUntil != null -> "Locked until ${formatDayTime(row.lockedUntil, now)}"
+                    row.unlockedUntil != null -> "Emergency unlock until ${formatDayTime(row.unlockedUntil, now)}"
                     row.nextLockAt != null -> "Unlocked · next lock ${formatDayTime(row.nextLockAt, now)}"
                     else -> "No locks scheduled"
                 },
@@ -147,7 +197,7 @@ private fun GroupStatusCard(row: GroupRow, now: Instant) {
 }
 
 @Composable
-private fun ArmCard(onArm: () -> Unit) {
+private fun ArmCard(onArm: () -> Unit, paired: Boolean) {
     var confirm by rememberSaveable { mutableStateOf(false) }
     MessageCard(
         title = "Setup mode",
@@ -163,7 +213,8 @@ private fun ArmCard(onArm: () -> Unit) {
             text = {
                 Text(
                     "From now on you can only change settings outside a lock, and every change waits " +
-                        "until midnight. The only way back to setup mode is to uninstall Curfew.",
+                        "until midnight. The only way back to setup mode is to uninstall Curfew." +
+                        if (paired) "" else "\n\nYou haven't paired a laptop, so you won't have emergency unlocks.",
                 )
             },
             confirmButton = {

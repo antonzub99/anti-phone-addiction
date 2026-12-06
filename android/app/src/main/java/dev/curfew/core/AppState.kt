@@ -1,10 +1,12 @@
 package dev.curfew.core
 
 import kotlinx.serialization.Serializable
+import java.time.DayOfWeek
 import java.time.Duration
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
+import java.time.temporal.TemporalAdjusters
 
 /** One reading of every clock the lock logic depends on, taken at the same moment. */
 data class Clock(
@@ -20,25 +22,51 @@ data class Clock(
 }
 
 /**
- * A lock window that has started, with its end pinned down when it started (spec §7). Within the
- * same boot the elapsed-time deadline wins, so changing the clock, the time zone or the schedule
- * can't end it early. The group is a snapshot, so a group edited or deleted mid-window stays locked.
+ * Something that ends at a moment pinned down when it began (spec §7). Within the same boot the
+ * elapsed-time deadline wins, so changing the clock or the time zone can't move the end. After a
+ * reboot the wall-clock end is used until the next check re-pins it to the new boot.
  */
-@Serializable
-data class FrozenLock(
-    val group: Group,
-    val endEpochMilli: Long,
-    val endElapsedMillis: Long,
-    val bootCount: Int,
-) {
+interface PinnedEnd {
+    val endEpochMilli: Long
+    val endElapsedMillis: Long
+    val bootCount: Int
+
     fun isLive(clock: Clock): Boolean =
         if (bootCount == clock.bootCount) clock.elapsedMillis < endElapsedMillis
         else clock.now.toEpochMilli() < endEpochMilli
 
-    /** When the lock ends, in trusted wall time. */
+    /** When it ends, in trusted wall time. */
     fun end(clock: Clock): Instant =
         if (bootCount == clock.bootCount) clock.now.plusMillis(endElapsedMillis - clock.elapsedMillis)
         else Instant.ofEpochMilli(endEpochMilli)
+}
+
+/**
+ * A lock window that has started. Its end can't be moved earlier by changing the clock, the time
+ * zone or the schedule. The group is a snapshot, so a group edited or deleted mid-window stays locked.
+ */
+@Serializable
+data class FrozenLock(
+    val group: Group,
+    override val endEpochMilli: Long,
+    override val endElapsedMillis: Long,
+    override val bootCount: Int,
+) : PinnedEnd
+
+/** An emergency unlock (§8) of one group, or of every group when [groupId] is null. */
+@Serializable
+data class UnlockGrant(
+    val groupId: String?,
+    override val endEpochMilli: Long,
+    override val endElapsedMillis: Long,
+    override val bootCount: Int,
+) : PinnedEnd {
+    fun covers(id: String): Boolean = groupId == null || groupId == id
+
+    fun repinned(clock: Clock): UnlockGrant {
+        val end = end(clock)
+        return copy(endElapsedMillis = clock.elapsedMillis + Duration.between(clock.now, end).toMillis(), bootCount = clock.bootCount)
+    }
 }
 
 /** A group that is locked right now, and until when. */
@@ -60,6 +88,9 @@ data class AppState(
     val pendingFromEpochMilli: Long? = null,
     val armed: Boolean = false,
     val frozen: List<FrozenLock> = emptyList(),
+    val unlocks: List<UnlockGrant> = emptyList(),
+    /** When each emergency unlock was granted (epoch millis), for the weekly cap. Kept for 90 days. */
+    val unlockHistory: List<Long> = emptyList(),
 ) {
     /** What the user edits: tomorrow's settings if there are pending changes, otherwise today's. */
     val draft: Config get() = pending ?: active
@@ -70,13 +101,24 @@ data class AppState(
     /** The config in force now. */
     fun effective(clock: Clock): Config = if (pendingDue(clock)) pending!! else active
 
-    /** Promotes pending changes once they're due, and drops frozen locks that have ended. */
+    /** Promotes pending changes once they're due, and drops what has ended or aged out. */
     fun settled(clock: Clock): AppState {
         val promoted = if (pendingDue(clock)) copy(active = pending!!, pending = null, pendingFromEpochMilli = null) else this
-        return promoted.copy(frozen = frozen.filter { it.isLive(clock) })
+        val historyStart = clock.now.minus(HISTORY).toEpochMilli()
+        return promoted.copy(
+            frozen = frozen.filter { it.isLive(clock) },
+            // Granted before a reboot: re-pin to this boot, as refrozen() does for locks.
+            unlocks = unlocks.filter { it.isLive(clock) }.map { if (it.bootCount == clock.bootCount) it else it.repinned(clock) },
+            unlockHistory = unlockHistory.filter { it >= historyStart },
+        )
     }
 
-    fun activeLocks(clock: Clock): List<ActiveLock> {
+    /**
+     * The locks in force now, before emergency unlocks. These decide whether settings can be
+     * edited and whether the protective Settings pages are guarded: an unlock opens the apps and
+     * sites, not a way to switch Curfew off.
+     */
+    fun scheduledLocks(clock: Clock): List<ActiveLock> {
         val computed = WindowEngine.statuses(effective(clock), clock.now, clock.zone)
             .mapNotNull { s -> s.lockedUntil?.let { ActiveLock(s.group, it) } }
         val held = frozen.filter { it.isLive(clock) }.map { ActiveLock(it.group, it.end(clock)) }
@@ -113,8 +155,40 @@ data class AppState(
         return copy(frozen = byGroup.values.sortedBy { it.group.id })
     }
 
-    /** No edits while armed and something is locked. */
-    fun canEdit(clock: Clock): Boolean = !armed || activeLocks(clock).isEmpty()
+    /** The locks actually blocking apps and sites now: scheduled locks minus emergency unlocks. */
+    fun activeLocks(clock: Clock): List<ActiveLock> {
+        val live = unlocks.filter { it.isLive(clock) }
+        return scheduledLocks(clock).filterNot { lock -> live.any { it.covers(lock.group.id) } }
+    }
+
+    /** No edits while armed and something is locked, even if it's unlocked for now. */
+    fun canEdit(clock: Clock): Boolean = !armed || scheduledLocks(clock).isEmpty()
+
+    fun unlocksLeft(clock: Clock): Int {
+        val weekStart = clock.today.with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY))
+            .atStartOfDay(clock.zone).toInstant().toEpochMilli()
+        return (effective(clock).weeklyCap - unlockHistory.count { it >= weekStart }).coerceAtLeast(0)
+    }
+
+    /**
+     * Grants an emergency unlock of [groupId] (null: every group) for [minutes], using one of
+     * this week's unlocks. Refused, returning the settled state, when none are left or there is
+     * nothing locked to unlock.
+     */
+    fun grantUnlock(clock: Clock, groupId: String?, minutes: Int): AppState {
+        val s = settled(clock)
+        val locked = s.activeLocks(clock)
+        val unlockable = if (groupId == null) locked.isNotEmpty() else locked.any { it.group.id == groupId }
+        if (!unlockable || s.unlocksLeft(clock) == 0 || minutes !in 1..UnlockCode.MAX_MINUTES) return s
+        val until = clock.now.plus(Duration.ofMinutes(minutes.toLong()))
+        val grant = UnlockGrant(
+            groupId = groupId,
+            endEpochMilli = until.toEpochMilli(),
+            endElapsedMillis = clock.elapsedMillis + Duration.ofMinutes(minutes.toLong()).toMillis(),
+            bootCount = clock.bootCount,
+        )
+        return s.copy(unlocks = s.unlocks + grant, unlockHistory = s.unlockHistory + clock.now.toEpochMilli())
+    }
 
     /** Applies an edit following the rules in §4; returns this unchanged if editing isn't allowed now. */
     fun edit(clock: Clock, transform: (Config) -> Config): AppState {
@@ -138,11 +212,12 @@ data class AppState(
 
     fun arm(): AppState = copy(armed = true)
 
-    /** The next moment anything about the locks can change: a window edge, a frozen lock ending, pending changes applying. */
+    /** The next moment anything about the locks can change: a window edge, a frozen lock or an unlock ending, pending changes applying. */
     fun nextBoundary(clock: Clock): Instant? {
         val candidates = buildList {
             WindowEngine.nextBoundary(effective(clock), clock.now, clock.zone)?.let(::add)
             frozen.filter { it.isLive(clock) }.forEach { add(it.end(clock)) }
+            unlocks.filter { it.isLive(clock) }.forEach { add(it.end(clock)) }
             pendingFromEpochMilli?.let { add(Instant.ofEpochMilli(it)) }
         }
         return candidates.filter { it.isAfter(clock.now) }.minOrNull()
@@ -155,6 +230,9 @@ data class AppState(
         bootCount = clock.bootCount,
     )
 }
+
+/** How long unlock history is kept (§10). */
+private val HISTORY: Duration = Duration.ofDays(90)
 
 /** A frozen lock is re-pinned only when its window now ends at least this much later. */
 private val FREEZE_SLACK: Duration = Duration.ofMinutes(1)

@@ -126,29 +126,31 @@ class BlockerService : AccessibilityService() {
         if (!inChrome && !inSettings && state.mentions(pkg).not()) return watchContent(false)
 
         val clock = TrustedTime.clock(this)
+        // Emergency unlocks open apps and sites, but the Settings pages that would switch Curfew
+        // off stay guarded for as long as the scheduled lock lasts.
         val locks = state.activeLocks(clock)
-        watchContent((inChrome && locks.any { it.group.domains.isNotEmpty() }) || (inSettings && locks.isNotEmpty()))
-        if (locks.isEmpty()) return
+        val scheduled = state.scheduledLocks(clock)
+        watchContent((inChrome && locks.any { it.group.domains.isNotEmpty() }) || (inSettings && scheduled.isNotEmpty()))
 
         // With several matching groups, show the one that unlocks last.
         locks.filter { pkg in it.group.apps }.maxByOrNull { it.until }?.let { return block(it) }
-        if (inChrome) {
+        if (inChrome && locks.isNotEmpty()) {
             val host = rootInActiveWindow?.let { ChromeGuard.currentHost(it, pkg) } ?: return
             val lock = locks.filter { l -> l.group.domains.any { Domains.matches(host, it) } }
                 .maxByOrNull { it.until } ?: return
             // Leave the page first, so returning to Chrome doesn't land straight back on it.
             performGlobalAction(GLOBAL_ACTION_BACK)
             block(lock)
-        } else if (inSettings && rootInActiveWindow?.let(settingsGuard::isProtectedPage) == true) {
+        } else if (inSettings && scheduled.isNotEmpty() && rootInActiveWindow?.let(settingsGuard::isProtectedPage) == true) {
             // Back first, so reopening Settings doesn't land on the same page and bounce again.
             performGlobalAction(GLOBAL_ACTION_BACK)
             performGlobalAction(GLOBAL_ACTION_HOME)
-            val until = locks.maxOf { it.until }
+            val until = scheduled.maxOf { it.until }
             Toast.makeText(this, "This settings page is locked until ${formatTime(until)}", Toast.LENGTH_LONG).show()
         }
     }
 
-    private fun block(lock: ActiveLock) = BlockActivity.show(this, lock.group.name, lock.until)
+    private fun block(lock: ActiveLock) = BlockActivity.show(this, lock.group.id, lock.group.name, lock.until)
 
     /** Subscribes to window-content events only while they're needed. */
     private fun watchContent(on: Boolean) {

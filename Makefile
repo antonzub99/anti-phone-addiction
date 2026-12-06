@@ -4,10 +4,18 @@ export ANDROID_HOME ?= $(HOME)/Library/Android/sdk
 ADB := $(ANDROID_HOME)/platform-tools/adb
 GRADLE := cd android && ./gradlew
 
-.PHONY: test build install logs devices
+.PHONY: test cli-test build install cli-install logs devices
 
-test:      ## Run unit tests
+test: cli-test   ## Run all unit tests (app and CLI)
 	$(GRADLE) :app:testDebugUnitTest
+
+cli-test:  ## Run the laptop CLI's tests
+	python3 -I -m unittest discover -s cli
+
+cli-install:  ## Put `curfew` on your PATH (Homebrew's bin), and install qrencode for pairing
+	command -v qrencode >/dev/null || brew install qrencode
+	ln -sf "$(CURDIR)/cli/curfew" "$$(brew --prefix)/bin/curfew"
+	@echo "Installed: $$(command -v curfew)"
 
 build:     ## Build the debug APK
 	$(GRADLE) :app:assembleDebug

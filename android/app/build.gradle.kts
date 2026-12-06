@@ -48,6 +48,8 @@ dependencies {
     implementation(libs.androidx.datastore)
     implementation(libs.kotlinx.serialization.json)
     implementation(libs.kotlinx.coroutines.android)
+    // Scans the pairing QR code via Google Play services: no camera permission, nothing bundled.
+    implementation(libs.play.services.code.scanner)
 
     testImplementation(libs.junit)
 }
