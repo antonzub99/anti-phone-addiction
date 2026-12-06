@@ -88,16 +88,17 @@ Before arming, all edits apply immediately, so you can set the app up and try it
 ## 5. Enforcement
 
 ### 5.1 Accessibility service (the core of the app)
-- It listens for `TYPE_WINDOW_STATE_CHANGED` events from every app, and for `TYPE_WINDOW_CONTENT_CHANGED` events from Chrome only. Events from other apps return at once.
+- It listens for `TYPE_WINDOW_STATE_CHANGED` events from every app. It subscribes to `TYPE_WINDOW_CONTENT_CHANGED` at runtime, and only while Chrome or Settings is in front during a lock. Most app switches cost one event and a set lookup.
+- **Foreground app:** the event's window must be an app window (`TYPE_APPLICATION`). Overlays don't count: the keyboard, the shade, and Android System Intelligence's suggestions (`com.google.android.as.oss`) while typing. If the window isn't listed yet, the topmost app window is checked 200 ms later. Curfew's own screens count as foreground.
 - When a blocked app comes to the foreground, it opens the **block screen** (§5.3).
-- **Chrome:** it reads the address bar (`com.android.chrome:id/url_bar`), extracts the host, and matches it against the domains of locked groups. A host matches when it equals the domain or ends with `.` followed by the domain. Address-bar reads are throttled to one per 500 ms, and only when the text has changed.
+- **Chrome:** it reads the address bar (`com.android.chrome:id/url_bar`), extracts the host, and matches it against the domains of locked groups. A host matches when it equals the domain or ends with `.` followed by the domain. The address bar is read on every app switch, and at most every 300 ms while the page changes; it's skipped while the bar is being edited. On a match, the service goes Back in Chrome, then shows the block screen. Chrome, Beta, Dev and Canary are covered.
 - **Window boundaries:** at every window start and end, an exact alarm owned by the service re-checks the app in the foreground. It counts in elapsed time and doesn't wake the phone. This matters when Instagram is already open as a window starts.
 - No foreground service and no polling. The service sleeps until an event arrives.
 
 ### 5.2 Device Admin
 - A `DeviceAdminReceiver` that requests no policies. Its only job is to stop the app being uninstalled: you must deactivate admin rights first.
 - `onDisableRequested` returns a warning message, and `onDisabled` logs a tamper event.
-- **Also needed against Force stop.** On the Pixel (Android 17), force-stopping the app unbinds the accessibility service, and Android doesn't rebind it until the service is switched off and on again. Force stop outside a window therefore silently disables blocking for every later window. Android greys out Force stop for an active device admin, so this closes the gap. Verify on the phone in M2.
+- **Also needed against Force stop.** On the Pixel (Android 17), force-stopping the app unbinds the accessibility service, and Android doesn't rebind it until the service is switched off and on again. Force stop outside a window therefore silently disables blocking for every later window. Android greys out Force stop for an active device admin, so this closes the gap. Verified on the phone: Force stop (and Archive) are greyed out, and `pm uninstall` fails with `DELETE_FAILED_DEVICE_POLICY_MANAGER`.
 
 ### 5.3 Block screen
 - A full-screen activity that is kept out of Recents and doesn't animate in.
@@ -109,7 +110,11 @@ Before arming, all edits apply immediately, so you can set the app up and try it
 - This app's **App info** page, which blocks Force stop and Clear storage.
 - **Date & time** settings.
 - **This app's page in Accessibility settings**, where its on/off switch is. Settings → Accessibility → Curfew, however you reach it, including through Settings search. The rest of the Accessibility settings stay usable.
-- Detection relies on the Settings app's window titles and text, so it may need adjusting after Android updates. Opening one of these screens logs a tamper event and goes home.
+- Detection matches the page's visible text against the Settings app's own string resources (so it works in any language), walking the node tree. `findAccessibilityNodeInfosByText` can't be used: it doesn't search Compose screens, and much of Settings on Android 17 is Compose. Markers:
+  - App info / storage: "Curfew" plus `force_stop` or `clear_user_data_text`.
+  - Accessibility page: `accessibility_service_primary_switch_title` ("Use Curfew") or the service description.
+  - Date & time: any of `date_time_auto`, `zone_auto_title`, `location_time_zone_detection_toggle_title`, `time_notifications_summary`. Which of these show depends on the page's state.
+- This may need adjusting after Android updates. Opening one of these screens goes home with a toast. Tamper events are logged from M5.
 - **Not blocked:** the Device Admin settings. Deactivating Device Admin on its own doesn't stop enforcement (see §9.2).
 
 ### 5.5 Notification silencing (on by default, can be switched off)
@@ -244,12 +249,13 @@ All stats are stored on the phone and kept for **90 days**.
 ---
 
 ## 12. Data model
-- **DataStore (Proto or JSON, serialised with kotlinx.serialization):**
-  - `ActiveConfig { schedules[], groups[], weeklyCap, silenceNotifications }`
-  - `PendingConfig?` with its `effectiveAt`
+- **DataStore (`state.json`, serialised with kotlinx.serialization):** `AppState`
+  - `active: Config { schedules[], groups[], weeklyCap, silenceNotifications }`
+  - `pending: Config?` with `pendingFromEpochDay`
   - `armed: Boolean`
-  - `pauses[]`
-  - `frozenWindows[]` (the window end times, recorded as in §7)
+  - `frozen[]: { group snapshot, endEpochMilli, endElapsedMillis, bootCount }`. The group is a snapshot, so a group edited or deleted mid-window stays locked. Elapsed time is trusted within the same boot; after a reboot the wall-clock end is used.
+  - `pauses[]` (M4)
+  - Version 0.1's `config.json` is migrated into `active` on first start.
 - **Room:**
   - `block_event(id, ts, groupId, target, kind=app|domain)`
   - `unlock_event(id, ts, groupId|ALL, minutes)`
@@ -302,9 +308,9 @@ testvectors/    shared HMAC/encoding vectors used by Kotlin + Python tests
 
 ## 16. Milestones
 1. **M1, core:** project skeleton, schedule and group model, window engine with tests, accessibility blocking of apps, block screen.
-2. **M2, safeguards:** Device Admin, edit rules (pending config, arming), clock and time-zone handling, blocked Settings screens.
+2. **M2, safeguards:** Device Admin, edit rules (pending config, arming), clock and time-zone handling, blocked Settings screens. Done, together with Chrome domain blocking from M4.
 3. **M3, unlock:** CLI, pairing, the unlock flow, the weekly cap.
-4. **M4, extras:** Chrome domain blocking, notification silencing, pauses.
+4. **M4, extras:** notification silencing, pauses.
 5. **M5, polish:** stats screen, setup wizard, `SETUP.md`, a release build.
 
 ---

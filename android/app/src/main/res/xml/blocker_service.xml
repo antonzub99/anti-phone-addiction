@@ -1,10 +1,13 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Only app-switch events, no screen content: cheap on battery and minimal access.
+<!-- App-switch events only by default; the service adds window-content events at runtime, and
+     only while Chrome or Settings is in front during a lock. Window content is needed to read
+     Chrome's address bar and recognise the protected Settings pages.
      No notificationTimeout: with one, the system holds each event back and a newer event of the
      same type replaces it, so a blocked app's event could be swallowed by one from the shade. -->
 <accessibility-service xmlns:android="http://schemas.android.com/apk/res/android"
     android:accessibilityEventTypes="typeWindowStateChanged"
     android:accessibilityFeedbackType="feedbackGeneric"
-    android:canRetrieveWindowContent="false"
+    android:accessibilityFlags="flagReportViewIds|flagRetrieveInteractiveWindows"
+    android:canRetrieveWindowContent="true"
     android:description="@string/accessibility_description"
     android:isAccessibilityTool="false" />

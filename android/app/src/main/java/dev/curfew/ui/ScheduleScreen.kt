@@ -25,14 +25,14 @@ import dev.curfew.core.Weekday
 import java.util.UUID
 
 @Composable
-fun ScheduleScreen(config: Config, edit: ((Config) -> Config) -> Unit, onBack: () -> Unit) {
-    ScreenScaffold("Schedule", onBack) {
+fun ScheduleScreen(config: Config, edit: Edit?, banner: String?, onBack: () -> Unit) {
+    ScreenScaffold("Schedule", onBack, banner) {
         items(config.schedules, key = { it.id }) { s ->
             ScheduleCard(
                 schedule = s,
-                onChange = { change -> edit { it.updateSchedule(s.id, change) } },
-                onToggleDay = { day -> edit { it.toggleScheduleDay(s.id, day) } },
-                onDelete = { edit { it.removeSchedule(s.id) } },
+                onChange = edit?.let { e -> { change -> e { it.updateSchedule(s.id, change) } } },
+                onToggleDay = { day -> edit?.invoke { it.toggleScheduleDay(s.id, day) } },
+                onDelete = { edit?.invoke { it.removeSchedule(s.id) } },
             )
         }
         val free = config.unscheduledDays
@@ -45,12 +45,14 @@ fun ScheduleScreen(config: Config, edit: ((Config) -> Config) -> Unit, onBack: (
                 )
             }
         }
-        item {
-            FilledTonalButton(
-                onClick = {
-                    edit { it.addSchedule(DaySchedule(UUID.randomUUID().toString(), 8 * 60, 0, emptySet())) }
-                },
-            ) { Text("Add schedule") }
+        if (edit != null) {
+            item {
+                FilledTonalButton(
+                    onClick = {
+                        edit { it.addSchedule(DaySchedule(UUID.randomUUID().toString(), 8 * 60, 0, emptySet())) }
+                    },
+                ) { Text("Add schedule") }
+            }
         }
     }
 }
@@ -60,27 +62,31 @@ private enum class Editing { WAKE, SLEEP }
 @Composable
 private fun ScheduleCard(
     schedule: DaySchedule,
-    onChange: ((DaySchedule) -> DaySchedule) -> Unit,
+    /** Null while settings are locked: the card is then read-only. */
+    onChange: (((DaySchedule) -> DaySchedule) -> Unit)?,
     onToggleDay: (Weekday) -> Unit,
     onDelete: () -> Unit,
 ) {
+    val enabled = onChange != null
     var editing by rememberSaveable { mutableStateOf<Editing?>(null) }
 
     Card {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
-                TimeColumn("Wake", schedule.wakeMinute, note = null) { editing = Editing.WAKE }
+                TimeColumn("Wake", schedule.wakeMinute, note = null, enabled) { editing = Editing.WAKE }
                 TimeColumn(
                     "Sleep",
                     schedule.sleepMinute,
                     note = if (schedule.sleepMinute <= schedule.wakeMinute) "next day" else null,
+                    enabled,
                 ) { editing = Editing.SLEEP }
             }
-            DayToggles(schedule.days, onToggleDay)
-            TextButton(onClick = onDelete, modifier = Modifier.align(Alignment.End)) { Text("Delete") }
+            DayToggles(schedule.days, onToggleDay, enabled = enabled)
+            if (enabled) TextButton(onClick = onDelete, modifier = Modifier.align(Alignment.End)) { Text("Delete") }
         }
     }
 
+    if (onChange == null) return
     editing?.let { which ->
         TimePickerDialog(
             title = if (which == Editing.WAKE) "Wake up" else "Go to sleep",
@@ -99,10 +105,10 @@ private fun ScheduleCard(
 }
 
 @Composable
-private fun TimeColumn(label: String, minute: Int, note: String?, onClick: () -> Unit) {
+private fun TimeColumn(label: String, minute: Int, note: String?, enabled: Boolean, onClick: () -> Unit) {
     Column(horizontalAlignment = Alignment.CenterHorizontally) {
         Text(label, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        TextButton(onClick = onClick) {
+        TextButton(onClick = onClick, enabled = enabled) {
             Text(formatMinuteOfDay(minute), style = MaterialTheme.typography.displaySmall)
         }
         Text(note ?: " ", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)

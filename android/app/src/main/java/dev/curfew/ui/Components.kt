@@ -17,6 +17,8 @@ import androidx.compose.material3.TimePicker
 import androidx.compose.material3.rememberTimePickerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.State
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.produceState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -25,6 +27,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
+import dev.curfew.core.Clock
 import dev.curfew.core.TrustedTime
 import dev.curfew.core.Weekday
 import kotlinx.coroutines.delay
@@ -45,18 +48,28 @@ fun rememberNow(period: Duration): State<Instant> {
     }
 }
 
+/** A full [Clock] reading, refreshed every [period] while the screen is visible. */
+@Composable
+fun rememberClock(period: Duration): Clock {
+    val context = LocalContext.current
+    val now by rememberNow(period)
+    return remember(now) { TrustedTime.clock(context) }
+}
+
 /** Seven round toggles, Monday first, like the Clock app's alarm days. */
 @Composable
 fun DayToggles(
     selected: Set<Weekday>,
     onToggle: (Weekday) -> Unit,
     modifier: Modifier = Modifier,
+    enabled: Boolean = true,
 ) {
     Row(modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
         for (day in 1..7) {
             val on = day in selected
             Surface(
                 onClick = { onToggle(day) },
+                enabled = enabled,
                 shape = CircleShape,
                 color = if (on) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceContainerHighest,
                 contentColor = if (on) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,

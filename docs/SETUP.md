@@ -49,6 +49,28 @@ Android doesn't let sideloaded apps get accessibility access until you allow it:
    3. Return to Accessibility → Curfew. The switch now works.
 3. Turn **Use Curfew** on and accept the prompt.
 
+## Protect Curfew (device admin)
+
+On Curfew's home screen, tap **Protect** on the "Curfew can be force-stopped" card and confirm.
+Android then greys out Curfew's Force stop button and won't uninstall it until you deactivate it
+under Settings → Security & privacy → Device admin apps. Over adb instead:
+
+```sh
+adb shell dpm set-active-admin dev.curfew/.admin.AdminReceiver
+```
+
+Force-stopping Curfew switches blocking off until you turn the Accessibility switch off and on
+again, so do this step.
+
+## Arm it
+
+While you set things up, Curfew is in **setup mode**: changes apply immediately. When your
+schedule and groups are right, tap **Arm Curfew** on the home screen. From then on:
+
+- settings can't be changed during a lock;
+- changes only take effect at the next midnight (the home screen shows pending changes, which you can discard outside a lock);
+- the only way back to setup mode is to deactivate the device admin and uninstall.
+
 Don't turn on Android's **Advanced Protection** mode. It switches off accessibility access for apps
 like this one.
 

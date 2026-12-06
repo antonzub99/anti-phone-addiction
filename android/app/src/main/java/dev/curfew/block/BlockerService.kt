@@ -2,15 +2,25 @@ package dev.curfew.block
 
 import android.accessibilityservice.AccessibilityService
 import android.app.AlarmManager
+import android.content.BroadcastReceiver
 import android.content.ComponentName
 import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.os.Handler
+import android.os.Looper
 import android.os.SystemClock
 import android.provider.Settings
 import android.view.accessibility.AccessibilityEvent
-import dev.curfew.core.Config
+import android.view.accessibility.AccessibilityWindowInfo
+import android.widget.Toast
+import dev.curfew.core.ActiveLock
+import dev.curfew.core.AppState
+import dev.curfew.core.Clock
+import dev.curfew.core.Domains
 import dev.curfew.core.TrustedTime
-import dev.curfew.core.WindowEngine
 import dev.curfew.curfew
+import dev.curfew.ui.formatTime
 import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.filterNotNull
@@ -18,88 +28,174 @@ import kotlinx.coroutines.launch
 import java.time.Duration
 
 /**
- * The enforcement core. Wakes only when the foreground window changes (and at window boundaries,
- * via an alarm), checks the app against the lock windows, and covers it with [BlockActivity].
- * No polling, no foreground service.
+ * The enforcement core. Wakes when the foreground window changes, at lock boundaries (alarm) and
+ * on clock changes, and covers blocked apps, websites and protective Settings pages.
+ *
+ * Window-content events are only subscribed to while Chrome or Settings is in front during a lock,
+ * so the rest of the time each app switch costs one event and a set lookup. No polling.
  */
 class BlockerService : AccessibilityService() {
 
     private val scope = MainScope()
+    private val handler = Handler(Looper.getMainLooper())
     private val alarms by lazy { getSystemService(AlarmManager::class.java) }
+    private val repository get() = curfew.stateRepository
+    private lateinit var settingsGuard: SettingsGuard
 
-    // A listener alarm lives and dies with this process. Nothing is lost by that: whenever the
-    // system restarts the service, onServiceConnected plans the next boundary again.
+    // A listener alarm lives and dies with this process. Whenever the system restarts the
+    // service, onServiceConnected plans the next boundary again.
     private val onBoundary = AlarmManager.OnAlarmListener { recheck() }
 
-    /** Null until the config has loaded; [onServiceConnected] re-checks as soon as it has. */
-    private val config: Config? get() = curfew.configRepository.config.value
+    private val onClockChanged = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) = recheck()
+    }
+    private var clockReceiverRegistered = false
 
-    /** Last app the user was looking at, so a boundary alarm can block an app that's already open. */
+    /** Last app the user was looking at, so a boundary or clock change can block an app that's already open. */
     private var foregroundPackage: String? = null
 
+    private var watchingContent = false
+    private val contentCheck = Runnable { enforce() }
+
     override fun onServiceConnected() {
+        settingsGuard = SettingsGuard(this)
+        registerReceiver(
+            onClockChanged,
+            IntentFilter().apply {
+                addAction(Intent.ACTION_TIME_CHANGED)
+                addAction(Intent.ACTION_TIMEZONE_CHANGED)
+            },
+            RECEIVER_NOT_EXPORTED,
+        )
+        clockReceiverRegistered = true
         scope.launch {
-            // Runs once the config has loaded, and again whenever it changes.
-            curfew.configRepository.config.filterNotNull().collect { recheck() }
+            // Runs once the state has loaded, and again whenever it changes.
+            repository.state.filterNotNull().collect { recheck() }
         }
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent) {
         val pkg = event.packageName?.toString() ?: return
-        if (isOverlayPackage(pkg)) return
-        foregroundPackage = pkg
-        enforce(pkg)
+        when (event.eventType) {
+            AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED -> {
+                val window = windows.firstOrNull { it.id == event.windowId }
+                when {
+                    // Not listed yet (mid-transition), or an overlay that never is: look again shortly.
+                    window == null -> {
+                        handler.removeCallbacks(resolveForeground)
+                        handler.postDelayed(resolveForeground, 200)
+                    }
+                    window.type == AccessibilityWindowInfo.TYPE_APPLICATION -> setForeground(pkg)
+                    // Keyboard, shade, system overlays: drawn over the app, not replacing it.
+                    else -> Unit
+                }
+            }
+            // Pages change inside Chrome and Settings without a new window: re-check at most
+            // every 300 ms, and always once after a burst of changes settles.
+            AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED -> {
+                if (pkg == foregroundPackage && !handler.hasCallbacks(contentCheck)) {
+                    handler.postDelayed(contentCheck, 300)
+                }
+            }
+        }
     }
 
-    /** Called at every lock boundary and on config changes. */
+    /** Called at every lock boundary, on clock changes and when the state changes. */
     private fun recheck() {
-        foregroundPackage?.let(::enforce)
-        scheduleNextBoundary()
+        val state = repository.state.value ?: return
+        val clock = TrustedTime.clock(this)
+        if (state.settled(clock).refrozen(clock) != state) {
+            // Recomputed on the latest state inside the transaction; the resulting state change
+            // calls back into recheck(), which then finds nothing left to do.
+            repository.update { it.settled(clock).refrozen(clock) }
+        }
+        enforce()
+        scheduleNextBoundary(state, clock)
     }
 
-    private fun enforce(pkg: String) {
-        val config = config ?: return
-        // Most app switches are to apps in no group: skip the clock lookup (a binder call) for them.
-        if (config.groups.none { pkg in it.apps }) return
-        val lock = WindowEngine.lockFor(config, pkg, TrustedTime.now(), TrustedTime.zone()) ?: return
-        BlockActivity.show(this, lock.group.name, lock.lockedUntil ?: return)
+    private fun enforce() {
+        val pkg = foregroundPackage ?: return watchContent(false)
+        val state = repository.state.value ?: return
+        val inChrome = pkg in ChromeGuard.packages
+        val inSettings = pkg == SettingsGuard.SETTINGS_PACKAGE
+        // Most app switches are to apps nothing cares about: skip the clock lookup (a binder call).
+        if (!inChrome && !inSettings && state.mentions(pkg).not()) return watchContent(false)
+
+        val clock = TrustedTime.clock(this)
+        val locks = state.activeLocks(clock)
+        watchContent((inChrome && locks.any { it.group.domains.isNotEmpty() }) || (inSettings && locks.isNotEmpty()))
+        if (locks.isEmpty()) return
+
+        locks.firstOrNull { pkg in it.group.apps }?.let { return block(it) }
+        if (inChrome) {
+            val host = rootInActiveWindow?.let { ChromeGuard.currentHost(it, pkg) } ?: return
+            val lock = locks.firstOrNull { l -> l.group.domains.any { Domains.matches(host, it) } } ?: return
+            // Leave the page first, so returning to Chrome doesn't land straight back on it.
+            performGlobalAction(GLOBAL_ACTION_BACK)
+            block(lock)
+        } else if (inSettings && rootInActiveWindow?.let(settingsGuard::isProtectedPage) == true) {
+            performGlobalAction(GLOBAL_ACTION_HOME)
+            val until = locks.maxOf { it.until }
+            Toast.makeText(this, "This settings page is locked until ${formatTime(until)}", Toast.LENGTH_LONG).show()
+        }
     }
 
-    private fun scheduleNextBoundary() {
-        val config = config ?: return
-        val now = TrustedTime.now()
-        val next = WindowEngine.nextBoundary(config, now, TrustedTime.zone())
+    private fun block(lock: ActiveLock) = BlockActivity.show(this, lock.group.name, lock.until)
+
+    /** Subscribes to window-content events only while they're needed. */
+    private fun watchContent(on: Boolean) {
+        if (on == watchingContent) return
+        watchingContent = on
+        if (!on) handler.removeCallbacks(contentCheck)
+        serviceInfo = serviceInfo.apply {
+            eventTypes = AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED or
+                (if (on) AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED else 0)
+        }
+    }
+
+    private fun scheduleNextBoundary(state: AppState, clock: Clock) {
+        val next = state.nextBoundary(clock)
         if (next == null) {
             alarms.cancel(onBoundary)
             return
         }
         // Counted in elapsed time from the trusted "now", so the phone's wall clock plays no part.
-        // Not a _WAKEUP alarm: if the screen is off nobody is using a blocked app, so there's no
-        // reason to wake the phone; the alarm fires as soon as it wakes up anyway.
-        // Setting it again replaces the previous one. If it ever fires early, recheck() finds the
-        // same boundary still ahead and re-arms for the remainder.
+        // Not a _WAKEUP alarm: with the screen off nobody is using a blocked app, and the alarm
+        // fires as soon as the phone wakes anyway. Setting it again replaces the previous one.
         alarms.setExact(
             AlarmManager.ELAPSED_REALTIME,
-            SystemClock.elapsedRealtime() + Duration.between(now, next).toMillis(),
+            SystemClock.elapsedRealtime() + Duration.between(clock.now, next).toMillis(),
             "curfew:boundary",
             onBoundary,
             null,
         )
     }
 
-    /** Windows that sit on top of an app without replacing it: shade, keyboard, ourselves. */
-    private fun isOverlayPackage(pkg: String): Boolean =
-        pkg == packageName || pkg == "com.android.systemui" || pkg == currentKeyboardPackage()
+    /**
+     * The foreground app is the topmost app window (the list is ordered top first). Overlays such
+     * as the keyboard, the shade or Android System Intelligence's suggestions don't count. Curfew's
+     * own screens do: while one is in front, nothing else needs blocking.
+     */
+    private val resolveForeground = Runnable {
+        windows.firstOrNull { it.type == AccessibilityWindowInfo.TYPE_APPLICATION }
+            ?.root?.packageName?.toString()
+            ?.let(::setForeground)
+    }
 
-    private fun currentKeyboardPackage(): String? =
-        Settings.Secure.getString(contentResolver, Settings.Secure.DEFAULT_INPUT_METHOD)
-            ?.let { ComponentName.unflattenFromString(it)?.packageName }
+    private fun setForeground(pkg: String) {
+        if (pkg != foregroundPackage) handler.removeCallbacks(contentCheck)
+        foregroundPackage = pkg
+        enforce()
+    }
 
     override fun onInterrupt() = Unit
 
     override fun onDestroy() {
         scope.cancel()
+        handler.removeCallbacks(contentCheck)
+        handler.removeCallbacks(resolveForeground)
         alarms.cancel(onBoundary)
+        if (clockReceiverRegistered) unregisterReceiver(onClockChanged)
         super.onDestroy()
     }
 
@@ -115,3 +211,9 @@ class BlockerService : AccessibilityService() {
         }
     }
 }
+
+/** Whether any group, current, pending or frozen, contains [pkg]. */
+private fun AppState.mentions(pkg: String): Boolean =
+    active.groups.any { pkg in it.apps } ||
+        pending?.groups.orEmpty().any { pkg in it.apps } ||
+        frozen.any { pkg in it.group.apps }

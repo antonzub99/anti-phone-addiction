@@ -17,13 +17,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
-import dev.curfew.core.Config
 import dev.curfew.core.Group
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
 @Composable
-fun AppPickerScreen(group: Group, edit: ((Config) -> Config) -> Unit, onBack: () -> Unit) {
+fun AppPickerScreen(group: Group, edit: Edit?, banner: String?, onBack: () -> Unit) {
     val context = LocalContext.current
 
     // Order is fixed when the screen opens (selected first) so rows don't jump while ticking boxes.
@@ -37,7 +36,7 @@ fun AppPickerScreen(group: Group, edit: ((Config) -> Config) -> Unit, onBack: ()
     }
     var query by rememberSaveable { mutableStateOf("") }
 
-    ScreenScaffold("Choose apps", onBack) {
+    ScreenScaffold("Choose apps", onBack, banner) {
         item {
             OutlinedTextField(
                 value = query,
@@ -57,8 +56,8 @@ fun AppPickerScreen(group: Group, edit: ((Config) -> Config) -> Unit, onBack: ()
                 ListItem(
                     supportingContent = { Text(app.packageName) },
                     trailingContent = { Checkbox(checked = checked, onCheckedChange = null) },
-                    modifier = Modifier.toggleable(checked, role = Role.Checkbox) { on ->
-                        edit { c ->
+                    modifier = Modifier.toggleable(checked, enabled = edit != null, role = Role.Checkbox) { on ->
+                        edit?.invoke { c ->
                             c.updateGroup(group.id) {
                                 it.copy(apps = if (on) it.apps + app.packageName else it.apps - app.packageName)
                             }

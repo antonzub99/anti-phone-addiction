@@ -1,17 +1,17 @@
 # Curfew
 
-A lightweight Android app that blocks chosen apps during the first hours after you wake up and the last hours before you sleep. Unlike Android's built-in app timers, it's designed to be hard to override.
+A lightweight Android app that blocks chosen apps and websites during the first hours after you wake up and the last hours before you sleep. Unlike Android's built-in app timers, it's designed to be hard to override.
 
 - **Schedule tied to your day:** you set wake and sleep times per weekday, like alarms in the Clock app. Each app group locks for X minutes after waking and Y minutes before sleep.
 - **A full-screen block screen** covers a blocked app, with a countdown until it unlocks.
 - **Battery-friendly:** it only wakes up when you switch apps. No background polling and no always-on service.
 - **Private:** no account, no network access, and all data stays on the phone.
 
-Planned (see [docs/SPEC.md](docs/SPEC.md)): unlocks that need a code from your laptop, plus a weekly cap; schedule changes that wait until the next day; Chrome website blocking; notification silencing; pauses; tamper resistance; stats.
+Planned (see [docs/SPEC.md](docs/SPEC.md)): unlocks that need a code from your laptop, plus a weekly cap; notification silencing; pauses; stats.
 
 ## Status
 
-Milestone 1 of 5: schedule engine, app groups, and app blocking.
+Milestones 1–2 of 5 done: schedule engine, app groups, app blocking, Chrome website blocking, Device Admin protection, edit rules (arming, changes apply the next day), clock-tamper protection, and blocking of the Settings pages that would switch Curfew off.
 
 ## Build and install
 
