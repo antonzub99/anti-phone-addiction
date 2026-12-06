@@ -103,7 +103,7 @@ Before arming, all edits apply immediately, so you can set the app up and try it
 ### 5.3 Block screen
 - A full-screen activity that is kept out of Recents and doesn't animate in.
 - It shows the group name, "Unlocks at **HH:MM**" with a live countdown, the number of attempts blocked today, and a **Go home** button.
-- A small, low-contrast **Emergency unlock** link shows "N of M left this week". It leads to §8.
+- A small, low-contrast **Emergency unlock** link shows "N of M left this week". It leads to §8. It is hidden when no laptop is paired.
 - The back gesture also goes home.
 
 ### 5.4 Blocked Settings screens (during lock windows only, best effort)
@@ -132,7 +132,7 @@ Before arming, all edits apply immediately, so you can set the app up and try it
 - Lock windows are clipped by the pause: a lock running when a pause starts ends at the pause's start.
 - There's no limit on length or frequency.
 - **Cancelling** a pause (or ending a running one) applies immediately and is allowed at any time, because it makes the lock stricter.
-- Home shows "Paused until …" while one runs. Booking uses a date-range picker that only offers allowed days.
+- Home shows "Paused through <last day>" while one runs. Booking uses a date-range picker that only offers allowed days. Cancelling or ending asks for confirmation first, because once armed it can't be re-booked without a day's notice.
 - It applies to all groups.
 - Sick days are not pauses. They go through an emergency unlock (§8) covering "All groups" for a long duration.
 
@@ -160,6 +160,7 @@ Before arming, all edits apply immediately, so you can set the app up and try it
    - This is refused if the weekly cap is used up.
    - It is refused if the chosen group isn't currently locked.
    - The block screen links here with "Emergency unlock · N of M left this week", preselecting its group.
+   - The challenge is for the group chosen when it was issued. If that group's lock ends before the response is entered, nothing is unlocked and no weekly unlock is used.
 2. The phone generates a 48-bit random nonce and shows it as a 10-character Crockford base32 challenge, e.g. `K7QM2-FXA9P`. The challenge is valid for **5 minutes**.
 3. On the Mac, run `curfew unlock K7QM2-FXA9P [--minutes N]`. N defaults to **10**, which you can change with `curfew config set default-minutes N`. The allowed range is 1 to 1440.
 4. The CLI prints a 12-character response:
@@ -178,12 +179,12 @@ Before arming, all edits apply immediately, so you can set the app up and try it
 ### 8.3 Weekly cap
 - The default is **3** per week. A week runs from Monday 00:00 to Sunday 24:00, local time.
 - A use is counted only when an unlock succeeds.
-- The cap can be changed in settings, under the §4 edit rules (pending until the next day). The settings screen for it comes in M5; until then it stays at 3.
+- The cap can be changed on the Settings screen (0 to 14), under the §4 edit rules (pending until the next day). 0 switches emergency unlocks off.
 - Unused unlocks don't carry over to the next week.
 
 ### 8.4 The CLI (`cli/curfew`)
 - Python 3, standard library only, so it runs on the Python that comes with Xcode Command Line Tools.
-- `qrencode` from Homebrew is used only by `pair`.
+- `qrencode` from Homebrew is used only by `pair`, which refuses to run without it (before saving anything).
 - Commands:
   - `pair [--force]`
   - `unlock <challenge> [--minutes N]`
@@ -266,14 +267,15 @@ All stats are stored on the phone and kept for **90 days**.
   - `pending: Config?` with `pendingFromEpochMilli` (the midnight it applies, as an instant)
   - `armed: Boolean`
   - `frozen[]: { group snapshot, endEpochMilli, endElapsedMillis, bootCount }`. The group is a snapshot, so a group edited or deleted mid-window stays locked. Elapsed time is trusted within the same boot; after a reboot the wall-clock end is used until the lock is re-pinned to the new boot (§7). Locks are only frozen once armed, so setup-mode edits apply immediately (§4).
-  - `pauses[]` (M4)
+  - `unlocks[]: { groupId (null = all groups), endEpochMilli, endElapsedMillis, bootCount }`: active emergency unlocks, pinned like frozen locks.
+  - `unlockHistory[]`: when each unlock was granted (epoch millis), for the weekly cap. Kept for 90 days.
+  - `pauses[]: { id, startEpochMilli, endEpochMilli }`
   - Version 0.1's `config.json` is migrated into `active` on first start.
 - **Room:**
   - `block_event(id, ts, groupId, target, kind=app|domain)`
   - `unlock_event(id, ts, groupId|ALL, minutes)`
   - `tamper_event(id, ts, type, detail)`
   - A daily job deletes rows older than 90 days. It runs from the midnight alarm, not from WorkManager polling.
-- **Active unlocks:** `unlocks[] { groupId|ALL, endsAt (wall clock), endsAtElapsed }`.
 
 ---
 

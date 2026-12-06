@@ -104,7 +104,8 @@ private fun CurfewNav(repo: StateRepository, start: NavKey?) {
 private fun editBanner(state: AppState, clock: Clock): String? = when {
     !state.armed -> null
     !state.canEdit(clock) ->
-        "Locked until ${formatDayTime(state.activeLocks(clock).maxOf { it.until }, clock.now)}. " +
+        // Scheduled locks, as in canEdit: during an emergency unlock there may be no active lock at all.
+        "Locked until ${formatDayTime(state.scheduledLocks(clock).maxOf { it.until }, clock.now)}. " +
             "Settings can't be changed during a lock."
     state.pending != null -> "You're editing tomorrow's settings. Changes take effect at midnight."
     else -> "Changes you make here take effect at midnight."

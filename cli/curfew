@@ -28,8 +28,11 @@ ALPHABET = "0123456789ABCDEFGHJKMNPQRSTVWXYZ"
 DOMAIN = b"curfew-v1"
 NONCE_BYTES = 6
 TAG_BYTES = 5
+SECRET_BYTES = 32
 MAX_MINUTES = 1440
 DEFAULT_MINUTES = 10
+# Exit status of `security` when the item doesn't exist (errSecItemNotFound).
+KEYCHAIN_NOT_FOUND = 44
 
 
 # --- protocol ------------------------------------------------------------------------------
@@ -92,29 +95,53 @@ def pairing_uri(secret: bytes) -> str:
 # --- storage -------------------------------------------------------------------------------
 
 def keychain_read():
+    """The secret, or None if there isn't one. Exits if the Keychain can't be read.
+
+    "Can't read it" must never look like "not paired": the advice then would be `curfew pair`,
+    which replaces the secret the phone holds.
+    """
     result = subprocess.run(
         ["security", "find-generic-password", "-s", KEYCHAIN_SERVICE, "-a", KEYCHAIN_ACCOUNT, "-w"],
         capture_output=True, text=True,
     )
-    if result.returncode != 0:
+    if result.returncode == KEYCHAIN_NOT_FOUND:
         return None
-    return bytes.fromhex(result.stdout.strip())
+    if result.returncode != 0:
+        sys.exit(f"Couldn't read the secret from your Keychain: {result.stderr.strip() or result.returncode}\n"
+                 "Unlock the Keychain (or allow access) and try again.")
+    try:
+        secret = bytes.fromhex(result.stdout.strip())
+    except ValueError:
+        secret = b""
+    if len(secret) != SECRET_BYTES:
+        sys.exit(f"The Keychain item '{KEYCHAIN_SERVICE}' doesn't hold a Curfew secret.")
+    return secret
 
 
 def keychain_write(secret: bytes):
-    subprocess.run(
+    result = subprocess.run(
         ["security", "add-generic-password", "-U", "-s", KEYCHAIN_SERVICE, "-a", KEYCHAIN_ACCOUNT,
          "-l", "Curfew emergency unlock", "-w", secret.hex()],
-        check=True, capture_output=True,
+        capture_output=True, text=True,
     )
+    if result.returncode != 0:
+        sys.exit(f"Couldn't save the secret in your Keychain: {result.stderr.strip() or result.returncode}")
 
 
 def load_config() -> dict:
     try:
         with open(CONFIG_PATH) as f:
-            return json.load(f)
+            config = json.load(f)
     except (FileNotFoundError, json.JSONDecodeError):
         return {}
+    return config if isinstance(config, dict) else {}
+
+
+def default_minutes() -> int:
+    """The configured default, or the built-in one if the file is missing or hand-edited into nonsense."""
+    minutes = load_config().get("default-minutes")
+    valid = isinstance(minutes, int) and not isinstance(minutes, bool) and 1 <= minutes <= MAX_MINUTES
+    return minutes if valid else DEFAULT_MINUTES
 
 
 def save_config(config: dict):
@@ -129,15 +156,16 @@ def cmd_pair(args):
     if keychain_read() is not None and not args.force:
         sys.exit("Already paired. Pairing again only helps after reinstalling Curfew on the phone.\n"
                  "Run `curfew pair --force` to replace the secret.")
-    secret = secrets.token_bytes(32)
+    # Checked before anything is saved: a secret the phone never saw is useless, and with
+    # --force it would already have replaced the one the phone holds.
+    if not shutil.which("qrencode"):
+        sys.exit("Pairing shows a QR code, which needs qrencode. Run `brew install qrencode`, then try again.")
+    secret = secrets.token_bytes(SECRET_BYTES)
     keychain_write(secret)
-    uri = pairing_uri(secret)
-    print("Secret saved in your Keychain. On the phone, open Curfew → Pair laptop → Scan, and scan this:\n")
-    if shutil.which("qrencode"):
-        subprocess.run(["qrencode", "-t", "ansiutf8", "-m", "2", uri], check=True)
-    else:
-        print("(Install qrencode to see a QR code here: brew install qrencode, then run `curfew pair --force`.)")
-    print("\nThe phone shows this code once and never again, so don't screenshot it.")
+    print("Secret saved in your Keychain. On the phone, open Curfew, tap Scan code on the\n"
+          "\"Pair your laptop\" card, and scan this:\n")
+    subprocess.run(["qrencode", "-t", "ansiutf8", "-m", "2", pairing_uri(secret)], check=True)
+    print("\nThis code is the secret itself and is shown only this once: don't screenshot or share it.")
 
 
 def cmd_unlock(args):
@@ -147,24 +175,27 @@ def cmd_unlock(args):
     nonce = b32decode(args.challenge)
     if nonce is None or len(nonce) != NONCE_BYTES:
         sys.exit("That isn't a challenge from Curfew. It looks like K7QM2-FXA9P (10 characters).")
-    minutes = args.minutes or load_config().get("default-minutes", DEFAULT_MINUTES)
+    minutes = default_minutes() if args.minutes is None else args.minutes
     try:
         code = response(secret, nonce, minutes)
     except ValueError as e:
         sys.exit(str(e))
-    print(f"Unlock for {minutes} minutes. Type this on the phone:\n\n    {code}\n")
+    print(f"Unlock for {minutes} minute{'' if minutes == 1 else 's'}. Type this on the phone:\n\n    {code}\n")
 
 
 def cmd_config(args):
-    config = load_config()
     if args.action == "get":
-        print(config.get(args.key, DEFAULT_MINUTES))
+        print(default_minutes())
         return
     if args.value is None:
         sys.exit("Usage: curfew config set default-minutes N")
-    minutes = int(args.value)
+    try:
+        minutes = int(args.value)
+    except ValueError:
+        minutes = 0
     if not 1 <= minutes <= MAX_MINUTES:
-        sys.exit(f"default-minutes must be between 1 and {MAX_MINUTES}")
+        sys.exit(f"default-minutes must be a whole number between 1 and {MAX_MINUTES}")
+    config = load_config()
     config[args.key] = minutes
     save_config(config)
     print(f"default-minutes = {minutes}")

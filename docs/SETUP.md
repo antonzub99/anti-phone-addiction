@@ -80,7 +80,7 @@ On the phone, tap **Scan code** on Curfew's **Pair your laptop** card and scan t
 3. On the Mac, run the command shown, for example `curfew unlock K7QM2-FXA9P`. Add `-m 30` for 30 minutes; the default is 10, which you can change with `curfew config set default-minutes 15`.
 4. Type the 12-character answer on the phone.
 
-You get 3 a week (Monday to Sunday). Settings stay locked during an unlock.
+You get 3 a week (Monday to Sunday); you can change the number under **Settings**. Settings stay locked during an unlock.
 
 ## Notification access
 
@@ -91,7 +91,8 @@ You can switch silencing off under **Settings**.
 ## Pauses
 
 For holidays or days off, open **Pauses** → **Add pause** and pick the days. Once armed, a pause
-must be booked at least a day ahead; you can cancel or end it at any time.
+must be booked at least a day ahead. You can cancel or end it at any time, but a cancelled
+pause can only be re-booked with a day's notice again.
 
 ## Arm it
 

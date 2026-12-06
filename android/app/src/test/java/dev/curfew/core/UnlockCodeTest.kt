@@ -63,4 +63,37 @@ class UnlockCodeTest {
         assertNull(UnlockCode.verify(nonce, Base32.encode(bytes), mac(secret)))
         assertNull(UnlockCode.verify(nonce, "not a code", mac(secret)))
     }
+
+    @Test fun `codes of the wrong shape are rejected`() {
+        assertNull(Base32.decode("K7QM2-FXA9U")) // U isn't in the alphabet
+        assertNull(Base32.decode("ZZZZZ-ZZZZZ")) // leftover bits set
+        assertNull(UnlockCode.parseChallenge("00000-000"))
+        assertNull(UnlockCode.parseChallenge(""))
+        val secret = ByteArray(32) { it.toByte() }
+        val nonce = hex("0123456789ab")
+        val response = UnlockCode.response(nonce, 10, mac(secret))
+        assertNull(UnlockCode.verify(nonce, response.dropLast(1), mac(secret)))
+        assertNull(UnlockCode.verify(nonce, response + "0", mac(secret)))
+        assertNull(UnlockCode.verify(nonce, "", mac(secret)))
+    }
+
+    @Test fun `minutes outside 1 to 1440 are rejected even with a valid tag`() {
+        val secret = ByteArray(32) { it.toByte() }
+        val nonce = hex("0123456789ab")
+        for (minutes in listOf(0, 1441, 65535)) {
+            val m = byteArrayOf((minutes shr 8).toByte(), minutes.toByte())
+            val tag = mac(secret).sign("curfew-v1".encodeToByteArray() + nonce + m).copyOf(5)
+            assertNull(UnlockCode.verify(nonce, Base32.encode(m + tag), mac(secret)))
+        }
+    }
+
+    @Test fun `pairing links of the wrong shape are rejected`() {
+        val key = "000G40R40M30E209185GR38E1W8124GK2GAHC5RR34D1P70X3RFG"
+        assertEquals(32, Pairing.parse("curfew://pair?k=$key&v=1")?.size)
+        assertNull(Pairing.parse("curfew://pair?v=1"))
+        assertNull(Pairing.parse("curfew://pair?v=1&k="))
+        assertNull(Pairing.parse("curfew://pair?v=1&k=${key.dropLast(2)}"))
+        assertNull(Pairing.parse("curfew://pair?k=$key"))
+        assertNull(Pairing.parse(""))
+    }
 }

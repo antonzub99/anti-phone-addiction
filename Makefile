@@ -10,7 +10,7 @@ test: cli-test   ## Run all unit tests (app and CLI)
 	$(GRADLE) :app:testDebugUnitTest
 
 cli-test:  ## Run the laptop CLI's tests
-	python3 -I -m unittest discover -s cli
+	python3 -I -B -m unittest discover -s cli
 
 cli-install:  ## Put `curfew` on your PATH (Homebrew's bin), and install qrencode for pairing
 	command -v qrencode >/dev/null || brew install qrencode

@@ -127,8 +127,8 @@ fun HomeScreen(
         state.activePause(clock)?.let { pause ->
             item {
                 MessageCard(
-                    title = "Paused until ${formatDayTime(pause.interval.end, clock.now)}",
-                    text = "Nothing is locked until then.",
+                    title = "Paused through ${formatLastDay(pause, clock.zone)}",
+                    text = "Nothing is locked until the end of that day.",
                 ) {
                     OutlinedButton(onClick = onOpenPauses) { Text("Manage pauses") }
                 }
@@ -158,7 +158,7 @@ fun HomeScreen(
             item {
                 MessageCard(
                     title = "Changes take effect at midnight",
-                    text = "You changed your schedule or groups. Until midnight, today's settings stay in force." +
+                    text = "You changed your settings. Until midnight, today's settings stay in force." +
                         if (canDiscard) "" else " You can discard the changes once nothing is locked.",
                 ) {
                     if (canDiscard) OutlinedButton(onClick = onDiscardPending) { Text("Discard changes") }
@@ -191,7 +191,7 @@ fun HomeScreen(
                 ) { Text("Pauses") }
                 ListItem(
                     modifier = Modifier.clickable(onClick = onOpenSettings),
-                    supportingContent = { Text("Weekly unlocks, notification silencing") },
+                    supportingContent = { Text("Emergency unlocks per week, notification silencing") },
                 ) { Text("Settings") }
             }
         }

@@ -1,9 +1,11 @@
 package dev.curfew.ui
 
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.items
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
 import androidx.compose.material3.DatePickerDialog
 import androidx.compose.material3.DateRangePicker
@@ -27,11 +29,23 @@ import dev.curfew.core.Clock
 import dev.curfew.core.Pause
 import java.time.Instant
 import java.time.LocalDate
+import java.time.ZoneId
 import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
 import java.time.format.FormatStyle
 
 private val dateFormat = DateTimeFormatter.ofLocalizedDate(FormatStyle.MEDIUM)
+
+/** "9 Dec 2026", or "9 Dec 2026 – 11 Dec 2026": the whole days [pause] covers, in the phone's time zone. */
+fun formatPauseDays(pause: Pause, zone: ZoneId): String {
+    val first = dateFormat.format(pause.interval.start.atZone(zone).toLocalDate())
+    val last = formatLastDay(pause, zone)
+    return if (first == last) first else "$first – $last"
+}
+
+/** The pause ends at the midnight after its last day. */
+fun formatLastDay(pause: Pause, zone: ZoneId): String =
+    dateFormat.format(pause.interval.end.minusMillis(1).atZone(zone).toLocalDate())
 
 /** Pauses (§6): whole days with nothing locked, booked ahead, cancellable at any time. */
 @Composable
@@ -43,28 +57,27 @@ fun PausesScreen(
     onBack: () -> Unit,
 ) {
     val canAdd = state.canEdit(clock)
-    val earliest = state.earliestPauseStart(clock)
     var picking by rememberSaveable { mutableStateOf(false) }
+    var ending by rememberSaveable { mutableStateOf<String?>(null) }
 
-    val banner = if (canAdd) null else "Pauses can be booked once nothing is locked. Cancelling works at any time."
+    val banner = if (canAdd) null else "You can book a pause once nothing is locked. Cancelling works at any time."
     ScreenScaffold("Pauses", onBack, banner) {
         item {
             Text(
-                "Nothing is locked during a pause: for holidays or days off. " +
-                    (if (state.armed) "Book it at least a day ahead. " else "") +
-                    "You can cancel or end it at any time.",
+                "A pause is for holidays and days off: nothing is locked on those days." +
+                    if (state.armed) " Book it at least a day ahead." else "",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
         if (state.pauses.isEmpty()) item { Text("No pauses booked.") }
-        items(state.pauses, key = { it.id }) { pause -> PauseCard(pause, clock, onEnd) }
+        items(state.pauses, key = { it.id }) { pause -> PauseCard(pause, clock, onEnd = { ending = pause.id }) }
         if (canAdd) item { FilledTonalButton(onClick = { picking = true }) { Text("Add pause") } }
     }
 
     if (picking) {
         PauseDatePicker(
-            earliest = earliest,
+            earliest = state.earliestPauseStart(clock),
             onDismiss = { picking = false },
             onConfirm = { start, end ->
                 picking = false
@@ -72,22 +85,42 @@ fun PausesScreen(
             },
         )
     }
+
+    // Ending a pause can't be taken back once armed (a new one needs a day's notice), so ask first.
+    state.pauses.firstOrNull { it.id == ending }?.let { pause ->
+        val running = clock.now in pause.interval
+        AlertDialog(
+            onDismissRequest = { ending = null },
+            title = { Text(if (running) "End this pause now?" else "Cancel this pause?") },
+            text = {
+                Text(
+                    (if (running) "Your locks apply again straight away." else "Your locks will apply on those days.") +
+                        if (state.armed) " A new pause has to be booked at least a day ahead." else "",
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    ending = null
+                    onEnd(pause.id)
+                }) { Text(if (running) "End pause" else "Cancel pause") }
+            },
+            dismissButton = { TextButton(onClick = { ending = null }) { Text("Keep it") } },
+        )
+    }
 }
 
 @Composable
-private fun PauseCard(pause: Pause, clock: Clock, onEnd: (String) -> Unit) {
-    val start = pause.interval.start.atZone(clock.zone).toLocalDate()
-    // The pause ends at the midnight after its last day.
-    val last = pause.interval.end.minusMillis(1).atZone(clock.zone).toLocalDate()
+private fun PauseCard(pause: Pause, clock: Clock, onEnd: () -> Unit) {
     val running = clock.now in pause.interval
     Card {
         Row(Modifier.fillMaxWidth().padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text(
-                (if (start == last) dateFormat.format(start) else "${dateFormat.format(start)} – ${dateFormat.format(last)}") +
-                    if (running) "\nRunning now" else "",
-                Modifier.weight(1f),
-            )
-            TextButton(onClick = { onEnd(pause.id) }) { Text(if (running) "End now" else "Cancel") }
+            Column(Modifier.weight(1f)) {
+                Text(formatPauseDays(pause, clock.zone), style = MaterialTheme.typography.titleMedium)
+                if (running) {
+                    Text("Running now", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
+            TextButton(onClick = onEnd) { Text(if (running) "End now" else "Cancel") }
         }
     }
 }

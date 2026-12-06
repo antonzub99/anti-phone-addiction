@@ -37,6 +37,8 @@ import dev.curfew.core.AppState
 import dev.curfew.core.Clock
 import dev.curfew.core.UnlockCode
 import dev.curfew.data.UnlockKey
+import java.security.GeneralSecurityException
+import java.security.ProviderException
 import java.security.SecureRandom
 import kotlin.time.Duration.Companion.seconds
 
@@ -44,6 +46,8 @@ import kotlin.time.Duration.Companion.seconds
 private const val ALL_GROUPS = "*"
 private const val CHALLENGE_MILLIS = 5 * 60_000L
 private const val ATTEMPTS = 3
+private const val EXPIRED = "The code expired. Get a new one."
+private const val KEY_FAILED = "Curfew couldn't check the code: the phone's key store didn't answer. Get a new code and try again."
 
 /**
  * Emergency unlock (§8.2): pick a locked group, get a challenge, run `curfew unlock` on the
@@ -64,7 +68,7 @@ fun UnlockScreen(
     val cap = state.effective(clock).weeklyCap
 
     var picked by rememberSaveable { mutableStateOf(initialGroup ?: ALL_GROUPS) }
-    // The picked group may have unlocked on its own, or been unlocked already.
+    // While choosing, a picked group that has unlocked on its own falls back to "all".
     val choice = picked.takeIf { id -> id == ALL_GROUPS || locks.any { it.group.id == id } } ?: ALL_GROUPS
     var challenge by rememberSaveable { mutableStateOf<String?>(null) }
     var issuedAt by rememberSaveable { mutableLongStateOf(0L) }
@@ -72,18 +76,31 @@ fun UnlockScreen(
     var answer by rememberSaveable { mutableStateOf("") }
     var message by rememberSaveable { mutableStateOf<String?>(null) }
 
+    // Elapsed time, so changing the phone's clock can't keep a challenge alive.
+    fun remainingMillis() = CHALLENGE_MILLIS - (SystemClock.elapsedRealtime() - issuedAt)
+
+    fun close(why: String?) {
+        challenge = null
+        answer = ""
+        message = why
+    }
+
     // Ticks once a second, only while visible, for the challenge countdown.
     rememberNow(1.seconds).value
-    val remainingMillis = CHALLENGE_MILLIS - (SystemClock.elapsedRealtime() - issuedAt)
-    val expired = challenge != null && remainingMillis <= 0
-    LaunchedEffect(expired) {
-        if (expired) {
-            challenge = null
-            message = "The code expired. Get a new one."
+    val remaining = remainingMillis().coerceAtLeast(0)
+    val expired = challenge != null && remaining == 0L
+    LaunchedEffect(expired, locks.isEmpty()) {
+        when {
+            challenge == null -> Unit
+            locks.isEmpty() -> close(null)
+            expired -> close(EXPIRED)
         }
     }
 
     fun newChallenge() {
+        // From here on the challenge is for exactly what was chosen. If that group's lock ends
+        // while the code is being typed, the answer must not open the other groups instead.
+        picked = choice
         val nonce = ByteArray(UnlockCode.NONCE_BYTES).also(SecureRandom()::nextBytes)
         challenge = UnlockCode.challenge(nonce)
         issuedAt = SystemClock.elapsedRealtime()
@@ -94,22 +111,28 @@ fun UnlockScreen(
 
     fun submit() {
         val nonce = challenge?.let(UnlockCode::parseChallenge) ?: return
-        val minutes = UnlockCode.verify(nonce, answer, UnlockKey.mac)
+        if (remainingMillis() <= 0) return close(EXPIRED)
+        val minutes = try {
+            UnlockCode.verify(nonce, answer, UnlockKey.mac)
+        } catch (_: GeneralSecurityException) {
+            return close(KEY_FAILED)
+        } catch (_: ProviderException) {
+            return close(KEY_FAILED)
+        }
         if (minutes == null) {
             attemptsLeft--
             answer = ""
             if (attemptsLeft == 0) {
-                challenge = null
-                message = "Too many wrong codes. Get a new one."
+                close("Too many wrong codes. Get a new one.")
             } else {
                 message = "That code doesn't match. $attemptsLeft ${if (attemptsLeft == 1) "try" else "tries"} left."
             }
             return
         }
-        onGrant(choice.takeIf { it != ALL_GROUPS }, minutes)
-        challenge = null
-        answer = ""
-        message = "Unlocked for ${formatDuration(minutes)}."
+        val target = picked.takeIf { it != ALL_GROUPS }
+        if (!state.canUnlock(clock, target)) return close("That isn't locked any more, so no unlock was used.")
+        onGrant(target, minutes)
+        close("Unlocked for ${formatDuration(minutes)}.")
     }
 
     ScreenScaffold("Emergency unlock", onBack) {
@@ -129,7 +152,12 @@ fun UnlockScreen(
                 )
             }
             locks.isEmpty() -> item { Text("Nothing is locked right now.") }
-            left == 0 && challenge == null -> item { Text("You've used all of this week's unlocks. They reset on Monday.") }
+            left == 0 && challenge == null -> item {
+                Text(
+                    if (cap == 0) "Emergency unlocks are switched off: the weekly number is set to 0 in Settings."
+                    else "You've used all of this week's unlocks. They reset on Monday.",
+                )
+            }
             challenge == null -> {
                 item { Text("Unlock", style = MaterialTheme.typography.titleMedium) }
                 item { GroupChoice("All locked groups", choice == ALL_GROUPS) { picked = ALL_GROUPS } }
@@ -154,7 +182,7 @@ fun UnlockScreen(
                             }
                             Text(
                                 "Add -m 30 for 30 minutes. Code valid for " +
-                                    "%d:%02d.".format(remainingMillis / 60_000, (remainingMillis / 1000) % 60),
+                                    "%d:%02d.".format(remaining / 60_000, (remaining / 1000) % 60),
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
@@ -181,10 +209,7 @@ fun UnlockScreen(
                 item {
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Button(onClick = ::submit, enabled = answer.count { it.isLetterOrDigit() } >= 12) { Text("Unlock") }
-                        TextButton(onClick = {
-                            challenge = null
-                            message = null
-                        }) { Text("Cancel") }
+                        TextButton(onClick = { close(null) }) { Text("Cancel") }
                     }
                 }
             }

@@ -8,3 +8,4 @@ build/
 captures/
 *.jks
 *.keystore
+__pycache__/

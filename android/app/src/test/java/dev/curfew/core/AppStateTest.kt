@@ -304,4 +304,120 @@ class AppStateTest {
         val s = armed.addPause(clock("2026-12-07T12:00"), "p", LocalDate.parse("2026-12-09"), LocalDate.parse("2026-12-09"))
         assertTrue(s.settled(clock("2026-12-10T00:00")).pauses.isEmpty())
     }
+
+    @Test fun `an unlock of one group leaves the others locked`() {
+        val two = armed.copy(active = config.copy(groups = config.groups + Group("games", "Games", apps = setOf("chess"))))
+        val c = clock("2026-12-07T09:00")
+        val s = two.grantUnlock(c, "social", 10)
+        assertEquals(listOf("games"), s.activeLocks(c).map { it.group.id })
+        assertFalse(s.canUnlock(c, "social"))
+        assertTrue(s.canUnlock(c, "games"))
+        assertTrue(s.canUnlock(c, null))
+        // "All groups" opens the rest, and then there is nothing left to unlock.
+        val all = s.grantUnlock(c, null, 10)
+        assertTrue(all.activeLocks(c).isEmpty())
+        assertFalse(all.canUnlock(c, null))
+        assertEquals(2, all.scheduledLocks(c).size)
+        assertEquals(1, all.unlocksLeft(c))
+    }
+
+    @Test fun `unlock minutes outside the protocol's range are refused`() {
+        val c = clock("2026-12-07T09:00")
+        assertEquals(armed, armed.grantUnlock(c, "social", 0))
+        assertEquals(armed, armed.grantUnlock(c, "social", 1441))
+        assertEquals(1, armed.grantUnlock(c, "social", 1440).unlocks.size)
+    }
+
+    @Test fun `the week starts at Monday midnight exactly`() {
+        var s = armed
+        repeat(3) { i -> s = s.grantUnlock(clock("2026-12-13T22:0$i"), "social", 1) }
+        assertEquals(0, s.unlocksLeft(clock("2026-12-13T23:59")))
+        assertEquals(3, s.unlocksLeft(clock("2026-12-14T00:00")))
+        // One used on Monday morning still counts on the following Sunday night.
+        s = s.grantUnlock(clock("2026-12-14T08:30"), "social", 1)
+        assertEquals(2, s.unlocksLeft(clock("2026-12-20T23:59")))
+        assertEquals(3, s.unlocksLeft(clock("2026-12-21T00:00")))
+    }
+
+    @Test fun `the week keeps its start across a daylight-saving change`() {
+        // Berlin's clocks go forward on Sunday 2026-03-29.
+        val s = armed.grantUnlock(clock("2026-03-23T09:00"), "social", 1)
+        assertEquals(2, s.unlocksLeft(clock("2026-03-29T22:30")))
+        assertEquals(3, s.unlocksLeft(clock("2026-03-30T00:00")))
+    }
+
+    @Test fun `a lowered cap never goes negative`() {
+        var s = armed
+        repeat(3) { i -> s = s.grantUnlock(clock("2026-12-07T09:0$i"), "social", 1) }
+        assertEquals(0, s.copy(active = config.copy(weeklyCap = 1)).unlocksLeft(clock("2026-12-07T09:30")))
+    }
+
+    @Test fun `unlock history is kept for 90 days`() {
+        val s = armed.grantUnlock(clock("2026-12-07T09:00"), "social", 1)
+        assertEquals(1, s.settled(clock("2027-03-06T12:00")).unlockHistory.size)
+        assertTrue(s.settled(clock("2027-03-08T12:00")).unlockHistory.isEmpty())
+    }
+
+    @Test fun `an unlock is re-pinned after a reboot, then can't be stretched`() {
+        val s = armed.grantUnlock(clock("2026-12-07T09:00"), "social", 30)
+        val rebooted = Clock(at("2026-12-07T09:10"), berlin, elapsedMillis = 60_000, bootCount = 2)
+        val settled = s.settled(rebooted)
+        assertEquals(2, settled.unlocks.single().bootCount)
+        assertEquals(at("2026-12-07T09:30"), settled.unlocks.single().end(rebooted))
+        assertEquals(settled, settled.settled(rebooted))
+        // 21 real minutes later, with the wall clock set back to 08:00.
+        val setBack = Clock(at("2026-12-07T08:00"), berlin, elapsedMillis = 60_000 + 21 * 60_000L, bootCount = 2)
+        assertTrue(settled.settled(setBack).unlocks.isEmpty())
+    }
+
+    @Test fun `an unlock doesn't open settings, pauses or pending changes`() {
+        val pending = armed.edit(clock("2026-12-07T12:00")) { it.copy(weeklyCap = 5) }
+        val s = pending.grantUnlock(clock("2026-12-07T22:00"), null, 60)
+        val c = clock("2026-12-07T22:10")
+        assertTrue(s.activeLocks(c).isEmpty())
+        assertEquals(s, s.edit(c) { it.removeGroup("social") })
+        assertEquals(s, s.discardPending(c))
+        assertEquals(s, s.addPause(c, "p", LocalDate.parse("2026-12-12"), LocalDate.parse("2026-12-12")))
+    }
+
+    @Test fun `on a Sunday afternoon the first day a pause can start is Tuesday`() {
+        assertEquals(LocalDate.parse("2026-12-08"), armed.earliestPauseStart(clock("2026-12-06T15:00")))
+        // Exactly 24 hours ahead is enough.
+        assertEquals(LocalDate.parse("2026-12-08"), armed.earliestPauseStart(clock("2026-12-07T00:00")))
+        assertEquals(LocalDate.parse("2026-12-09"), armed.earliestPauseStart(clock("2026-12-07T00:01")))
+    }
+
+    @Test fun `a pause that ends before it starts is refused`() {
+        val c = clock("2026-12-07T12:00")
+        assertEquals(armed, armed.addPause(c, "p", LocalDate.parse("2026-12-10"), LocalDate.parse("2026-12-09")))
+    }
+
+    @Test fun `cancelling a pause mid-lock extends the frozen lock to the window's real end`() {
+        // Sleep at 01:00, so the evening window runs 23:00-01:00 and the pause cuts it at midnight.
+        val late = armed.copy(active = config.copy(schedules = listOf(DaySchedule("all", 8 * 60, 60, ALL_DAYS))))
+        val booked = late.addPause(clock("2026-12-07T12:00"), "p", LocalDate.parse("2026-12-09"), LocalDate.parse("2026-12-09"))
+        val c = clock("2026-12-08T23:30")
+        val frozen = booked.refrozen(c)
+        assertEquals(at("2026-12-09T00:00"), frozen.scheduledLocks(c).single().until)
+        val cancelled = frozen.endPause("p").refrozen(c)
+        assertEquals(at("2026-12-09T01:00"), cancelled.scheduledLocks(c).single().until)
+        assertEquals(at("2026-12-09T01:00"), cancelled.frozen.single().end(c))
+    }
+
+    @Test fun `a running pause allows edits, which still wait for midnight`() {
+        val booked = armed.addPause(clock("2026-12-07T12:00"), "p", LocalDate.parse("2026-12-09"), LocalDate.parse("2026-12-09"))
+        val c = clock("2026-12-09T09:00")
+        assertTrue(booked.canEdit(c))
+        val edited = booked.edit(c) { it.removeGroup("social") }
+        assertEquals(1, edited.effective(clock("2026-12-09T23:59")).groups.size)
+        // Ending the pause brings today's lock back, and with it the edit rules.
+        assertFalse(edited.endPause("p").canEdit(c))
+    }
+
+    @Test fun `next boundary includes a pause starting`() {
+        val unscheduled = armed.copy(active = Config(groups = config.groups))
+        val s = unscheduled.addPause(clock("2026-12-07T12:00"), "p", LocalDate.parse("2026-12-09"), LocalDate.parse("2026-12-09"))
+        assertEquals(at("2026-12-09T00:00"), s.nextBoundary(clock("2026-12-07T13:00")))
+        assertEquals(at("2026-12-10T00:00"), s.nextBoundary(clock("2026-12-09T13:00")))
+    }
 }

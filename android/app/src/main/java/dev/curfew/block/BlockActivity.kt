@@ -22,6 +22,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -31,6 +32,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.curfew.curfew
+import dev.curfew.data.UnlockKey
 import dev.curfew.ui.CurfewTheme
 import dev.curfew.ui.MainActivity
 import dev.curfew.ui.rememberClock
@@ -59,10 +61,12 @@ class BlockActivity : ComponentActivity() {
             CurfewTheme {
                 val state = curfew.stateRepository.state.collectAsStateWithLifecycle().value
                 val clock = rememberClock(1.minutes)
+                // Without a paired laptop there are no emergency unlocks to offer.
+                val paired = remember { UnlockKey.isPaired() }
                 BlockScreen(
                     groupName,
                     until,
-                    unlocksLeft = state?.unlocksLeft(clock),
+                    unlocksLeft = state?.takeIf { paired }?.unlocksLeft(clock),
                     weeklyCap = state?.effective(clock)?.weeklyCap,
                     onGoHome = ::goHome,
                     onEmergencyUnlock = {

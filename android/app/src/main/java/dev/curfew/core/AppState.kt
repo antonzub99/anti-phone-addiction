@@ -224,15 +224,22 @@ data class AppState(
     }
 
     /**
+     * Whether an emergency unlock of [groupId] (null: every group) would be granted now: one of
+     * this week's unlocks is left, and the group (or any group) is locked.
+     */
+    fun canUnlock(clock: Clock, groupId: String?): Boolean {
+        if (unlocksLeft(clock) == 0) return false
+        val locked = activeLocks(clock)
+        return if (groupId == null) locked.isNotEmpty() else locked.any { it.group.id == groupId }
+    }
+
+    /**
      * Grants an emergency unlock of [groupId] (null: every group) for [minutes], using one of
-     * this week's unlocks. Refused, returning the settled state, when none are left or there is
-     * nothing locked to unlock.
+     * this week's unlocks. Refused, returning the settled state, unless [canUnlock].
      */
     fun grantUnlock(clock: Clock, groupId: String?, minutes: Int): AppState {
         val s = settled(clock)
-        val locked = s.activeLocks(clock)
-        val unlockable = if (groupId == null) locked.isNotEmpty() else locked.any { it.group.id == groupId }
-        if (!unlockable || s.unlocksLeft(clock) == 0 || minutes !in 1..UnlockCode.MAX_MINUTES) return s
+        if (!s.canUnlock(clock, groupId) || minutes !in 1..UnlockCode.MAX_MINUTES) return s
         val until = clock.now.plus(Duration.ofMinutes(minutes.toLong()))
         val grant = UnlockGrant(
             groupId = groupId,
