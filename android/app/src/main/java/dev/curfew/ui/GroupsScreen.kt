@@ -49,7 +49,7 @@ fun GroupsScreen(
                     supportingContent = {
                         Text(
                             "${g.apps.size} apps · ${g.domains.size} sites · morning ${formatDuration(g.morningMinutes)} · " +
-                                "evening ${formatDuration(g.eveningMinutes)}",
+                                "evening ${formatDuration(g.eveningMinutes)}${if (g.eveningMinutes > 0) " + night" else ""}",
                         )
                     },
                     modifier = Modifier.clickable { onOpenGroup(g.id) },
@@ -114,7 +114,7 @@ fun GroupEditScreen(
         }
         item {
             WindowRuleCard(
-                title = "Before sleep",
+                title = "Before sleep, then overnight until you wake",
                 minutes = group.eveningMinutes,
                 days = group.eveningDays,
                 enabled = enabled,

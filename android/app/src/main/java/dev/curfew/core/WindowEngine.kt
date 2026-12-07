@@ -38,7 +38,10 @@ object WindowEngine {
 
     private const val LOOKAHEAD_DAYS = 8L
 
-    /** Raw (unmerged) windows produced by the schedule of a single calendar [date]. */
+    /**
+     * Raw (unmerged) windows produced by the schedule of a single calendar [date]: the morning
+     * window, and the evening window plus the night after it.
+     */
     private fun windowsFor(config: Config, group: Group, date: LocalDate, zone: ZoneId): List<Interval> {
         val schedule = config.scheduleFor(date.dayOfWeek) ?: return emptyList()
         val wake = date.atMinute(schedule.wakeMinute, zone)
@@ -54,7 +57,11 @@ object WindowEngine {
         }
         if (group.eveningMinutes > 0 && weekday in group.eveningDays) {
             val start = maxOf(sleep.minus(Duration.ofMinutes(group.eveningMinutes.toLong())), wake)
-            windows += Interval(start, sleep)
+            // The evening lock runs on through the night until the next wake time, where the next
+            // morning window (if any) carries on. With no schedule the next day, it ends at sleep.
+            val nextWake = config.scheduleFor(date.plusDays(1).dayOfWeek)
+                ?.let { date.plusDays(1).atMinute(it.wakeMinute, zone) }
+            windows += Interval(start, maxOf(sleep, nextWake ?: sleep))
         }
         return windows
     }

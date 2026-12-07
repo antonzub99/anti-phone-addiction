@@ -13,7 +13,7 @@ class AppStateTest {
 
     private val berlin = ZoneId.of("Europe/Berlin")
 
-    // Every day: wake 08:00, sleep 00:00 → locks 08:00–10:00 and 22:00–00:00.
+    // Every day: wake 08:00, sleep 00:00 → locked 22:00 until 10:00 the next morning.
     private val config = Config(
         schedules = listOf(DaySchedule("all", 8 * 60, 0, ALL_DAYS)),
         groups = listOf(Group("social", "Social", apps = setOf("insta"), domains = setOf("x.com"))),
@@ -120,17 +120,17 @@ class AppStateTest {
 
     @Test fun `a frozen lock is extended when its window now ends later`() {
         val once = armed.refrozen(clock("2026-12-07T09:00"))
-        // The clock is set to 22:30, inside the evening window, which has 90 minutes to run.
+        // The clock is set to 22:30, inside the evening lock, which runs on to 10:00 tomorrow.
         val jumped = clock("2026-12-07T22:30", shiftMillis = 13 * 3_600_000L)
         val again = once.refrozen(jumped)
-        assertEquals(at("2026-12-08T00:00"), again.activeLocks(jumped).single().until)
-        // Setting the clock back doesn't shorten it: 80 real minutes are still left.
+        assertEquals(at("2026-12-08T10:00"), again.activeLocks(jumped).single().until)
+        // Setting the clock back doesn't shorten it: 11 h 20 real minutes are still left.
         val back = clock("2026-12-07T09:40")
-        assertEquals(at("2026-12-07T11:00"), again.refrozen(back).activeLocks(back).single().until)
+        assertEquals(at("2026-12-07T21:00"), again.refrozen(back).activeLocks(back).single().until)
     }
 
     @Test fun `a frozen lock keeps apps and sites removed by an edit that applies mid-window`() {
-        // Sleep at 01:00, so the evening window runs 23:00-01:00, across midnight.
+        // Sleep at 01:00, so the evening lock runs from 23:00 across midnight until 10:00.
         val late = armed.copy(active = config.copy(schedules = listOf(DaySchedule("all", 8 * 60, 60, ALL_DAYS))))
         val edited = late.edit(clock("2026-12-07T12:00")) { c -> c.updateGroup("social") { it.copy(apps = emptySet()) } }
         val frozen = edited.settled(clock("2026-12-07T23:30")).refrozen(clock("2026-12-07T23:30"))
@@ -140,7 +140,7 @@ class AppStateTest {
         assertEquals(emptySet<String>(), promoted.active.group("social")?.apps)
         val lock = promoted.activeLocks(after).single()
         assertEquals(setOf("insta"), lock.group.apps)
-        assertEquals(at("2026-12-08T01:00"), lock.until)
+        assertEquals(at("2026-12-08T10:00"), lock.until)
         assertFalse(promoted.canEdit(after))
     }
 
@@ -401,15 +401,15 @@ class AppStateTest {
     }
 
     @Test fun `cancelling a pause mid-lock extends the frozen lock to the window's real end`() {
-        // Sleep at 01:00, so the evening window runs 23:00-01:00 and the pause cuts it at midnight.
+        // Sleep at 01:00, so the evening lock runs 23:00 until 10:00, and the pause cuts it at midnight.
         val late = armed.copy(active = config.copy(schedules = listOf(DaySchedule("all", 8 * 60, 60, ALL_DAYS))))
         val booked = late.addPause(clock("2026-12-07T12:00"), "p", LocalDate.parse("2026-12-09"), LocalDate.parse("2026-12-09"))
         val c = clock("2026-12-08T23:30")
         val frozen = booked.refrozen(c)
         assertEquals(at("2026-12-09T00:00"), frozen.scheduledLocks(c).single().until)
         val cancelled = frozen.endPause("p").refrozen(c)
-        assertEquals(at("2026-12-09T01:00"), cancelled.scheduledLocks(c).single().until)
-        assertEquals(at("2026-12-09T01:00"), cancelled.frozen.single().end(c))
+        assertEquals(at("2026-12-09T10:00"), cancelled.scheduledLocks(c).single().until)
+        assertEquals(at("2026-12-09T10:00"), cancelled.frozen.single().end(c))
     }
 
     @Test fun `a running pause allows edits, which still wait for midnight`() {

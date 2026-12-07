@@ -2,7 +2,7 @@
 
 A lightweight Android app that blocks chosen apps and websites during the first hours after you wake up and the last hours before you sleep. Unlike Android's built-in app timers, it's designed to be hard to override.
 
-- **Schedule tied to your day:** you set wake and sleep times per weekday, like alarms in the Clock app. Each app group locks for X minutes after waking and Y minutes before sleep.
+- **Schedule tied to your day:** you set wake and sleep times per weekday, like alarms in the Clock app. Each app group locks from Y minutes before sleep, through the night, until X minutes after waking.
 - **A full-screen block screen** covers a blocked app, with a countdown until it unlocks.
 - **Battery-friendly:** it only wakes up when you switch apps. No background polling and no always-on service.
 - **Private:** no account, no network access, and all data stays on the phone.

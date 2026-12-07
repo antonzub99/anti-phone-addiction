@@ -43,44 +43,49 @@ class WindowEngineTest {
         assertEquals(at("2026-12-07T22:00"), s.nextLockAt)
     }
 
-    @Test fun `evening window ends at midnight sleep`() {
-        assertEquals(at("2026-12-08T00:00"), status("2026-12-07T23:59").lockedUntil)
-        assertFalse(status("2026-12-08T00:30").locked)
+    @Test fun `the evening lock runs through the night into the morning lock`() {
+        // Monday 22:00 until Tuesday 08:00 wake + 2 h.
+        assertEquals(at("2026-12-08T10:00"), status("2026-12-07T23:59").lockedUntil)
+        assertEquals(at("2026-12-08T10:00"), status("2026-12-08T02:00").lockedUntil)
+        assertTrue(status("2026-12-08T07:59").locked)
     }
 
     @Test fun `weekend night past midnight belongs to the previous day`() {
-        // Saturday 2026-12-12, sleep at 01:30 on Sunday: lock 23:30 Sat → 01:30 Sun.
-        assertEquals(at("2026-12-13T01:30"), status("2026-12-13T00:45").lockedUntil)
-        assertEquals(at("2026-12-13T01:30"), status("2026-12-12T23:30").lockedUntil)
-        assertFalse(status("2026-12-13T01:30").locked)
+        // Saturday 2026-12-12, sleep at 01:30 on Sunday: lock 23:30 Sat until Sunday 10:30 + 2 h.
+        assertEquals(at("2026-12-13T12:30"), status("2026-12-12T23:30").lockedUntil)
+        assertEquals(at("2026-12-13T12:30"), status("2026-12-13T04:00").lockedUntil)
+        assertFalse(status("2026-12-13T12:30").locked)
     }
 
-    @Test fun `friday night uses the weekday schedule`() {
-        // Friday 2026-12-11, sleep 00:00 Sat: evening 22:00–00:00, Saturday morning from 10:30.
-        assertTrue(status("2026-12-11T23:00").locked)
-        val s = status("2026-12-12T08:00")
-        assertFalse(s.locked)
-        assertEquals(at("2026-12-12T10:30"), s.nextLockAt)
+    @Test fun `friday night runs until saturday's wake time`() {
+        // Friday 2026-12-11: evening from 22:00, then the night, then Saturday morning 10:30–12:30.
+        assertEquals(at("2026-12-12T12:30"), status("2026-12-11T23:00").lockedUntil)
+        assertTrue(status("2026-12-12T08:00").locked)
     }
 
-    @Test fun `skipped morning day has no morning lock`() {
+    @Test fun `skipped morning day still has the night lock until wake`() {
         val cfg = config.copy(groups = listOf(social.copy(morningDays = ALL_DAYS - 7)))
+        assertEquals(at("2026-12-13T10:30"), status("2026-12-13T03:00", cfg).lockedUntil) // Saturday night
         assertFalse(status("2026-12-13T11:00", cfg).locked) // Sunday morning
         assertTrue(status("2026-12-13T23:45", cfg).locked) // Sunday evening still locked
+    }
+
+    @Test fun `skipped evening day leaves the night free`() {
+        val cfg = config.copy(groups = listOf(social.copy(eveningDays = ALL_DAYS - 5)))
+        assertFalse(status("2026-12-11T23:00", cfg).locked) // Friday evening
+        assertFalse(status("2026-12-12T03:00", cfg).locked) // Friday night
+        assertEquals(at("2026-12-12T10:30"), status("2026-12-12T03:00", cfg).nextLockAt)
     }
 
     @Test fun `zero minutes disables a window`() {
         val cfg = config.copy(groups = listOf(social.copy(eveningMinutes = 0)))
         assertFalse(status("2026-12-07T23:00", cfg).locked)
+        assertFalse(status("2026-12-08T03:00", cfg).locked)
     }
 
-    @Test fun `overlapping windows merge into a whole-day lock`() {
-        val cfg = config.copy(groups = listOf(social.copy(morningMinutes = 10 * 60, eveningMinutes = 10 * 60)))
-        assertEquals(at("2026-12-08T00:00"), status("2026-12-07T09:00", cfg).lockedUntil)
-    }
-
-    @Test fun `day without a schedule has no locks`() {
+    @Test fun `a night before a day without a schedule ends at sleep`() {
         val cfg = config.copy(schedules = config.schedules.take(1)) // weekdays only
+        assertEquals(at("2026-12-12T00:00"), status("2026-12-11T23:00", cfg).lockedUntil) // Friday
         assertFalse(status("2026-12-12T11:00", cfg).locked)
         assertFalse(status("2026-12-13T00:30", cfg).locked)
     }
@@ -90,7 +95,8 @@ class WindowEngineTest {
         val cfg = config.copy(
             schedules = listOf(DaySchedule("x", wakeMinute = 10 * 60, sleepMinute = 150, days = ALL_DAYS)),
         )
-        assertEquals(at("2026-03-29T03:30"), status("2026-03-29T01:00", cfg).lockedUntil)
+        // The night runs on until Sunday's wake at 10:00, plus the morning's 2 h.
+        assertEquals(at("2026-03-29T12:00"), status("2026-03-29T01:00", cfg).lockedUntil)
     }
 
     @Test fun `next boundary is the earliest across groups`() {
@@ -119,6 +125,7 @@ class WindowEngineTest {
         val pause = Interval(at("2026-12-07T09:00"), at("2026-12-08T00:00"))
         val s = WindowEngine.status(config, config.groups.single(), at("2026-12-07T08:30"), zone, listOf(pause))
         assertEquals(at("2026-12-07T09:00"), s.lockedUntil)
-        assertEquals(at("2026-12-08T08:00"), WindowEngine.status(config, config.groups.single(), at("2026-12-07T12:00"), zone, listOf(pause)).nextLockAt)
+        // The pause covers Monday; the night lock carries on from midnight.
+        assertEquals(at("2026-12-08T00:00"), WindowEngine.status(config, config.groups.single(), at("2026-12-07T12:00"), zone, listOf(pause)).nextLockAt)
     }
 }

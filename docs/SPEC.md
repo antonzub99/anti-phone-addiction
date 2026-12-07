@@ -51,7 +51,7 @@ Target: a single Google Pixel 10 on Android 17, installed as a sideloaded APK. I
 ### 3.2 Group lock rules
 Each group has:
 - `morningMinutes`: lock for this many minutes after waking. 0 turns the morning window off.
-- `eveningMinutes`: lock for this many minutes before sleep. 0 turns the evening window off.
+- `eveningMinutes`: lock from this many minutes before sleep, then through the night until the next wake time. 0 turns the evening and night lock off.
 - `morningDays` and `eveningDays`: which weekdays each window applies on. Each is a set of weekday chips, all selected by default. Clearing Sunday from `morningDays` means "no lock on Sunday mornings".
 - `apps`: package names, picked from a list of installed apps.
 - `domains`: e.g. `instagram.com` and `x.com`. These also cover subdomains.
@@ -60,9 +60,12 @@ Each group has:
 For a schedule day `D`, with wake time `W` and sleep time `S` (on `D` or `D+1`, as in §3.1), and a group `G`:
 
 ```
-morning = [W, W + G.morningMinutes)   if D.weekday ∈ G.morningDays
-evening = [S − G.eveningMinutes, S)   if D.weekday ∈ G.eveningDays
+morning = [W, W + G.morningMinutes)       if D.weekday ∈ G.morningDays
+evening = [S − G.eveningMinutes, W′)      if D.weekday ∈ G.eveningDays
 ```
+
+- `W′` is the next day's wake time, so the night between sleep and waking is locked too. With the evening and the next morning both on, the lock runs continuously from `S − eveningMinutes` until `W′ + morningMinutes`. If the next day has no schedule, `W′ = S` and the evening lock ends at sleep.
+- The night belongs to the evening rule. Clearing Friday from `eveningDays` frees Friday evening and night; clearing Sunday from `morningDays` still locks Saturday night until Sunday's wake time.
 
 - If the two windows overlap, they merge, so the whole day is locked.
 - A group is **locked at time t** when t falls inside a window from yesterday's or today's schedule day, and:
