@@ -83,6 +83,11 @@ fun StatsScreen(state: AppState, clock: Clock, onBack: () -> Unit) {
                 Text("This week: ${stats.unlocksThisWeek} of ${config.weeklyCap}")
                 Text("This month: ${stats.unlocksThisMonth}")
                 Text("Last 90 days: ${stats.unlocksAll}")
+                Text(
+                    "Bank mode this week: ${stats.bankModeThisWeek}",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
             }
         }
         item {
@@ -162,4 +167,5 @@ private fun describe(type: EventType): String = when (type) {
     EventType.BLOCKING_SWITCHED_OFF -> "Switched blocking off"
     EventType.ADMIN_DEACTIVATED -> "Removed Curfew's device admin protection"
     EventType.BLOCKED_APP, EventType.BLOCKED_SITE -> "Blocked attempt"
+    EventType.BANK_MODE -> "Bank mode"
 }

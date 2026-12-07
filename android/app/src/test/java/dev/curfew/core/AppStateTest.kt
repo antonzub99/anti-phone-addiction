@@ -29,6 +29,14 @@ class AppStateTest {
         return Clock(now, zone, elapsed, boot)
     }
 
+    @Test fun `bank mode ends after its length, whatever the wall clock does`() {
+        val start = clock("2026-12-07T08:30")
+        val bank = armed.startBank(start, java.time.Duration.ofMinutes(5)).bank!!
+        assertTrue(bank.isLive(clock("2026-12-07T08:34")))
+        // Five minutes have passed, but the wall clock was moved back an hour.
+        assertFalse(bank.isLive(clock("2026-12-07T07:35", shiftMillis = -3_600_000)))
+    }
+
     @Test fun `unarmed edits apply immediately`() {
         val s = AppState(active = config).edit(clock("2026-12-07T09:00")) { it.copy(weeklyCap = 5) }
         assertEquals(5, s.active.weeklyCap)

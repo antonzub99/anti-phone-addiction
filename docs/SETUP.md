@@ -43,7 +43,8 @@ signed with the same key, so either installs over the other.
 Switching between the debug and the release build turns blocking off once: Android drops an
 app's accessibility access when it changes between debuggable and not. Curfew's home screen then
 shows **Blocking is off**; switch it back on in Accessibility settings. Updating release over
-release (or debug over debug) keeps it on.
+release (or debug over debug) keeps it on. Installing with a different installer recorded (for example
+`adb install -i com.android.vending`, then `make install-release`) has the same effect.
 
 ## Turn on blocking (first install only)
 
@@ -94,6 +95,21 @@ You get 3 a week (Monday to Sunday); you can change the number under **Settings*
 With notification silencing on (the default), the home screen asks for notification access:
 tap **Allow** and switch Curfew on. Locked apps' notifications then wait until the lock ends.
 You can switch silencing off under **Settings**.
+
+## Bank mode (for banking apps that refuse to run with Curfew on)
+
+Some banking apps, UBS among them, won't run while Curfew's blocking is on. With the phone
+connected over USB, run once:
+
+```sh
+make grant
+```
+
+Then tap **Bank mode → Start** on Curfew's home screen. Blocking switches off for 5 minutes, so
+you can open the banking app, and comes back on by itself (or tap **Turn blocking back on** in
+the notification). Locked apps aren't blocked during those minutes. Each use shows in Stats.
+
+The permission survives updates, but not uninstalling: run `make grant` again after a reinstall.
 
 ## Pauses
 

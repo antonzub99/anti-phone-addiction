@@ -15,10 +15,12 @@ class CurfewApp : Application() {
     lateinit var eventLog: EventLog
         private set
 
+    /** For work that must outlive the screen or receiver that started it. */
+    val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+
     override fun onCreate() {
         super.onCreate()
         // Created here, not lazily, so the state starts loading before any component asks for it.
-        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
         stateRepository = StateRepository(this, scope)
         eventLog = EventLog(this, scope)
     }

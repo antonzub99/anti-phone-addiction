@@ -42,6 +42,20 @@ class StatsTest {
         assertEquals(4, s.unlocksAll)
     }
 
+    @Test fun `bank mode is counted on its own, not as an attempt or tampering`() {
+        val events = listOf(
+            Event(at("2026-12-06T10:00"), EventType.BANK_MODE),
+            Event(at("2026-12-08T10:00"), EventType.BANK_MODE),
+            Event(at("2026-12-09T10:00"), EventType.BANK_MODE),
+        )
+        val s = StatsCalculator.compute(events, emptyList(), now, installed)
+        assertEquals(2, s.bankModeThisWeek)
+        assertEquals(0, s.blockedToday)
+        assertEquals(0, s.attemptsByHour.sum())
+        assertEquals(emptyList<Event>(), s.tamper)
+        assertEquals(9, s.streakDays)
+    }
+
     @Test fun `streak counts clean days back to the last unlock or tamper event`() {
         val tamper = Event(at("2026-12-06T23:00"), EventType.CLOCK_CHANGED)
         assertEquals(3, StatsCalculator.compute(listOf(tamper), emptyList(), now, installed).streakDays) // 7th, 8th, 9th

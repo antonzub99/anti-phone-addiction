@@ -43,6 +43,9 @@ class StateRepository(private val context: Context, private val scope: Coroutine
         scope.launch { store.updateData(transform) }
     }
 
+    /** Like [update], but returns once the change is written. */
+    suspend fun updateNow(transform: (AppState) -> AppState): AppState = store.updateData(transform)
+
     /** A settings change, subject to the edit rules (no edits during a lock once armed; delayed to midnight). */
     fun edit(transform: (Config) -> Config) = update { it.edit(TrustedTime.clock(context), transform) }
 

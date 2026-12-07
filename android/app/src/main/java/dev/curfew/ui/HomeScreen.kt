@@ -31,6 +31,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import dev.curfew.admin.AdminReceiver
+import dev.curfew.bank.BankMode
 import dev.curfew.block.BlockerService
 import dev.curfew.core.AppState
 import dev.curfew.core.Clock
@@ -53,8 +54,10 @@ fun HomeScreen(
 ) {
     val context = LocalContext.current
 
-    // Both can be switched off in Settings while Curfew is in the background.
-    val setup = rememberSetupStatus()
+    // Both can be switched off in Settings while Curfew is in the background. Bank mode switches
+    // blocking off and on while Curfew may be in front, so read again when it starts or ends.
+    val setup = rememberSetupStatus(refreshKey = if (state.bank == null) 0 else 1)
+    var bankDialog by rememberSaveable { mutableStateOf(false) }
     val locks = state.activeLocks(clock).associateBy { it.group.id }
     val unlocked = state.scheduledLocks(clock).map { it.group.id }.filter { it !in locks }.associateWith { id ->
         state.unlocks.filter { it.isLive(clock) && it.covers(id) }.maxOf { it.end(clock) }
@@ -77,7 +80,19 @@ fun HomeScreen(
     }
 
     ScreenScaffold("Curfew") {
-        if (!setup.blocking) item { BlockerOffCard() }
+        val bank = state.bank
+        if (bank != null) {
+            item {
+                MessageCard(
+                    title = "Bank mode: blocking is off",
+                    text = "Blocking comes back on at ${formatTime(bank.end(clock))}. Until then, locked apps aren't blocked either.",
+                ) {
+                    Button(onClick = { BankMode.end(context) }) { Text("Turn blocking back on") }
+                }
+            }
+        } else if (!setup.blocking) {
+            item { BlockerOffCard() }
+        }
         if (!state.armed) {
             val done = setup.requiredDone(config.silenceNotifications)
             item {
@@ -161,6 +176,12 @@ fun HomeScreen(
                         )
                     },
                 ) { Text("Emergency unlock") }
+                if (setup.blocking && bank == null) {
+                    ListItem(
+                        modifier = Modifier.clickable { bankDialog = true },
+                        supportingContent = { Text("Blocking off for ${BankMode.LENGTH.toMinutes()} minutes, for banking apps that won't run alongside Curfew") },
+                    ) { Text("Bank mode") }
+                }
                 ListItem(
                     modifier = Modifier.clickable(onClick = onOpenStats),
                     supportingContent = { Text("Blocked attempts, unlocks, your streak") },
@@ -176,6 +197,45 @@ fun HomeScreen(
             }
         }
     }
+    if (bankDialog) BankModeDialog(onDismiss = { bankDialog = false })
+}
+
+/** Confirms bank mode, or explains the one-time setup it needs. */
+@Composable
+private fun BankModeDialog(onDismiss: () -> Unit) {
+    val context = LocalContext.current
+    val available = BankMode.isAvailable(context)
+    val minutes = BankMode.LENGTH.toMinutes()
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(if (available) "Switch blocking off for $minutes minutes?" else "Bank mode needs a one-time setup") },
+        text = {
+            Text(
+                if (available) {
+                    "For banking apps that refuse to run while Curfew is on. Until blocking comes back on, locked " +
+                        "apps aren't blocked either. Each use shows in Stats, but doesn't end your streak."
+                } else {
+                    "Curfew needs permission to switch its blocking back on by itself. Connect the phone to your Mac " +
+                        "with USB debugging on, and run `make grant` in the Curfew folder."
+                },
+            )
+        },
+        confirmButton = {
+            if (available) {
+                TextButton(onClick = {
+                    onDismiss()
+                    BankMode.start(context)
+                    // Straight to the home screen, to open the banking app.
+                    context.startActivity(
+                        Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                    )
+                }) { Text("Start") }
+            } else {
+                TextButton(onClick = onDismiss) { Text("OK") }
+            }
+        },
+        dismissButton = { if (available) TextButton(onClick = onDismiss) { Text("Cancel") } },
+    )
 }
 
 private data class GroupRow(

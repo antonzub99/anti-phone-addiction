@@ -187,10 +187,13 @@ class BlockerService : AccessibilityService() {
         log(type, null, null)
     }
 
-    /** Called when the user switches the service off in Accessibility settings. */
+    /** Called when the service is switched off: by the user in Accessibility settings, or by bank mode. */
     override fun onUnbind(intent: Intent?): Boolean {
-        log(EventType.BLOCKING_SWITCHED_OFF, null, null)
-        ProtectionNotice.show(this)
+        val bank = repository.state.value?.bank
+        if (bank == null || !bank.isLive(TrustedTime.clock(this))) {
+            log(EventType.BLOCKING_SWITCHED_OFF, null, null)
+            ProtectionNotice.show(this)
+        }
         return super.onUnbind(intent)
     }
 

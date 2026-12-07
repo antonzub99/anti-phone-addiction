@@ -69,7 +69,7 @@ class BlockActivity : ComponentActivity() {
                 val attemptsToday by produceState<Int?>(null, until) {
                     val clock = TrustedTime.clock(this@BlockActivity)
                     value = curfew.eventLog.read(clock.now).count {
-                        !it.type.isTamper && it.at.atZone(clock.zone).toLocalDate() == clock.today
+                        it.type.isBlock && it.at.atZone(clock.zone).toLocalDate() == clock.today
                     }
                 }
                 BlockScreen(

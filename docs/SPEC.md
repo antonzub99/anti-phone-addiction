@@ -124,6 +124,13 @@ Before arming, all edits apply immediately, so you can set the app up and try it
 - Needs notification access (Settings → Notification read, reply & control), which the home screen asks for while silencing is on. Over adb: `cmd notification allow_listener dev.curfew/dev.curfew.notify.NotificationSilencer`.
 - The switch and the weekly cap live on the **Settings** screen and follow the §4 edit rules.
 
+### 5.6 Bank mode
+- Some banking apps (UBS among them) refuse to run while an accessibility service from outside the Play Store is switched on. Marking Curfew as installed by the Play Store, or as an accessibility tool, didn't satisfy UBS.
+- **Bank mode** (home screen) switches Curfew's accessibility service off for **5 minutes**, then back on. It's allowed at any time, including during a lock. The time limit is the only guard: locked apps aren't blocked while it runs.
+- It is recorded first (`bank` in the state, and a `BANK_MODE` event), so the blocker's `onUnbind` doesn't log it as tampering or post "Blocking is off". It shows in Stats but doesn't break the streak.
+- Switching the service back on needs `WRITE_SECURE_SETTINGS`, granted once over adb (`make grant`; it survives updates but not uninstalling). The end is an exact `ELAPSED_REALTIME_WAKEUP` alarm to a receiver, so it fires even if Curfew's process has died. A notification counts down and has a "Turn blocking back on" button. After a reboot, a boot receiver ends any bank mode that was running.
+- If switching back on fails (the permission is missing), the "Blocking is off" notification appears instead.
+
 ---
 
 ## 6. Pause (vacation and days off)
@@ -227,6 +234,7 @@ All stats are stored on the phone and kept for **90 days**.
 - **Emergency unlocks:** today, this week (against the cap), this month, and all-time within the 90 days.
 - **Streak:** consecutive days with no emergency unlocks and no tamper events.
 - **Attempts by hour of day:** a bar chart over the last 7 or 30 days.
+- **Bank mode:** uses this week (§5.6). Not a tamper event.
 - **Tamper log:** clock or time-zone changes, blocked Settings screens, accessibility turned off, Device Admin deactivated.
   - Clock and time-zone changes count only when made by hand (automatic time or time zone off) during a lock, so network time syncs and travel don't.
   - "Accessibility turned off" is logged from the service's `onUnbind`, which also posts the persistent "Blocking is off" notification (§9.2).

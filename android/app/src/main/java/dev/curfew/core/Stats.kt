@@ -6,7 +6,7 @@ import java.time.LocalDate
 import java.time.temporal.TemporalAdjusters
 import java.time.DayOfWeek
 
-/** Something worth counting (§10). Blocks feed the attempt counts; the rest is the tamper log. */
+/** Something worth counting (§10): blocked attempts, the tamper log, and bank mode (§5.6). */
 enum class EventType(val isTamper: Boolean) {
     BLOCKED_APP(false),
     BLOCKED_SITE(false),
@@ -15,6 +15,11 @@ enum class EventType(val isTamper: Boolean) {
     TIME_ZONE_CHANGED(true),
     BLOCKING_SWITCHED_OFF(true),
     ADMIN_DEACTIVATED(true),
+    /** Blocking switched off for a few minutes so a banking app will run. Not tampering. */
+    BANK_MODE(false),
+    ;
+
+    val isBlock: Boolean get() = this == BLOCKED_APP || this == BLOCKED_SITE
 }
 
 data class Event(val at: Instant, val type: EventType, val groupId: String? = null, val target: String? = null) {
@@ -44,6 +49,7 @@ data class Stats(
     val unlocksThisWeek: Int,
     val unlocksThisMonth: Int,
     val unlocksAll: Int,
+    val bankModeThisWeek: Int,
     /** Days in a row, up to and including today, without an emergency unlock or a tamper event. */
     val streakDays: Int,
     /** Blocked attempts by hour of day (0–23) over the last [hourDays] days, today included. */
@@ -67,7 +73,7 @@ object StatsCalculator {
         val today = clock.today
         fun dayOf(at: Instant): LocalDate = at.atZone(clock.zone).toLocalDate()
 
-        val blocks = events.filter { !it.type.isTamper }
+        val blocks = events.filter { it.type.isBlock }
         val blocksToday = blocks.filter { dayOf(it.at) == today }
         val unlockDays = unlockHistory.map { dayOf(Instant.ofEpochMilli(it)) }
         val weekStart = today.with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY))
@@ -94,6 +100,7 @@ object StatsCalculator {
             unlocksThisWeek = unlockDays.count { !it.isBefore(weekStart) },
             unlocksThisMonth = unlockDays.count { it.year == today.year && it.month == today.month },
             unlocksAll = unlockDays.size,
+            bankModeThisWeek = events.count { it.type == EventType.BANK_MODE && !dayOf(it.at).isBefore(weekStart) },
             streakDays = streak,
             attemptsByHour = byHour.toList(),
             hourDays = hourDays,

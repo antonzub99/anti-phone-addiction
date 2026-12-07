@@ -4,7 +4,7 @@ export ANDROID_HOME ?= $(HOME)/Library/Android/sdk
 ADB := $(ANDROID_HOME)/platform-tools/adb
 GRADLE := cd android && ./gradlew
 
-.PHONY: test cli-test build install release install-release cli-install logs devices
+.PHONY: test cli-test build install release install-release grant cli-install logs devices
 
 test: cli-test   ## Run all unit tests (app and CLI)
 	$(GRADLE) :app:testDebugUnitTest
@@ -28,6 +28,9 @@ release:   ## Build the optimised release APK (android/app/build/outputs/apk/rel
 
 install-release:  ## Build and install the release build: the one to use day to day
 	$(GRADLE) :app:installRelease
+
+grant:     ## Once per install: let bank mode switch blocking back on by itself
+	"$(ADB)" shell pm grant dev.curfew android.permission.WRITE_SECURE_SETTINGS
 
 devices:   ## List connected phones
 	"$(ADB)" devices -l

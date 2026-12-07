@@ -79,6 +79,14 @@ data class UnlockGrant(
     }
 }
 
+/** Bank mode (§5.6): blocking is switched off until this ends. */
+@Serializable
+data class BankSession(
+    override val endEpochMilli: Long,
+    override val endElapsedMillis: Long,
+    override val bootCount: Int,
+) : PinnedEnd
+
 /** A group that is locked right now, and until when. */
 data class ActiveLock(val group: Group, val until: Instant)
 
@@ -102,6 +110,8 @@ data class AppState(
     val pauses: List<Pause> = emptyList(),
     /** When each emergency unlock was granted (epoch millis), for the weekly cap. Kept for 90 days. */
     val unlockHistory: List<Long> = emptyList(),
+    /** Set while bank mode has blocking switched off; cleared when blocking is back on. */
+    val bank: BankSession? = null,
 ) {
     /** What the user edits: tomorrow's settings if there are pending changes, otherwise today's. */
     val draft: Config get() = pending ?: active
@@ -271,6 +281,15 @@ data class AppState(
     }
 
     fun arm(): AppState = copy(armed = true)
+
+    /** Starts bank mode for [length]. Allowed any time: the time limit is the only guard (§5.6). */
+    fun startBank(clock: Clock, length: Duration): AppState = copy(
+        bank = BankSession(
+            endEpochMilli = clock.now.plus(length).toEpochMilli(),
+            endElapsedMillis = clock.elapsedMillis + length.toMillis(),
+            bootCount = clock.bootCount,
+        ),
+    )
 
     /** The next moment anything about the locks can change: a window edge, a frozen lock or an unlock ending, pending changes applying. */
     fun nextBoundary(clock: Clock): Instant? {
