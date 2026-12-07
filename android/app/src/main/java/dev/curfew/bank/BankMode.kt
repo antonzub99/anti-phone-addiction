@@ -24,6 +24,8 @@ import dev.curfew.ui.MainActivity
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import java.time.Duration
 
 /**
@@ -44,20 +46,33 @@ object BankMode {
     fun isAvailable(context: Context): Boolean =
         context.checkSelfPermission(Manifest.permission.WRITE_SECURE_SETTINGS) == PackageManager.PERMISSION_GRANTED
 
+    /** Start and end never interleave, so a quick Start then "back on" can't leave blocking off. */
+    private val mutex = Mutex()
+
     /** Switches blocking off for [LENGTH]. Recorded first, so the blocker doesn't log it as tampering. */
     fun start(context: Context) {
         val app = context.curfew
         app.scope.launch {
-            val clock = TrustedTime.clock(context)
-            app.stateRepository.updateNow { it.settled(clock).startBank(clock, LENGTH) }
-            app.eventLog.record(Event(clock.now, EventType.BANK_MODE))
-            context.getSystemService(AlarmManager::class.java).setExactAndAllowWhileIdle(
-                AlarmManager.ELAPSED_REALTIME_WAKEUP,
-                SystemClock.elapsedRealtime() + LENGTH.toMillis(),
-                endIntent(context),
-            )
-            showNotice(context, clock.now.plus(LENGTH).toEpochMilli())
-            setBlocking(context, on = false)
+            mutex.withLock {
+                val clock = TrustedTime.clock(context)
+                app.stateRepository.updateNow { it.settled(clock).startBank(clock, LENGTH) }
+                // onUnbind reads the shared state, which follows the file a moment later.
+                app.stateRepository.state.first { it?.bank != null }
+                context.getSystemService(AlarmManager::class.java).setExactAndAllowWhileIdle(
+                    AlarmManager.ELAPSED_REALTIME_WAKEUP,
+                    SystemClock.elapsedRealtime() + LENGTH.toMillis(),
+                    endIntent(context),
+                )
+                try {
+                    setBlocking(context, on = false)
+                } catch (_: SecurityException) {
+                    // The permission went away after the dialog checked it: nothing was switched off.
+                    endLocked(context)
+                    return@withLock
+                }
+                app.eventLog.record(Event(clock.now, EventType.BANK_MODE))
+                showNotice(context, clock.now.plus(LENGTH).toEpochMilli())
+            }
         }
     }
 
@@ -66,7 +81,18 @@ object BankMode {
         context.curfew.scope.launch { endNow(context) }
     }
 
-    private suspend fun endNow(context: Context) {
+    /**
+     * Ends a bank mode whose time is up but that was never ended: the end alarm is lost if Curfew
+     * is force-stopped (possible once device admin is removed). Runs whenever Curfew's process starts.
+     */
+    suspend fun endIfOverdue(context: Context) {
+        val bank = context.curfew.stateRepository.state.filterNotNull().first().bank ?: return
+        if (!bank.isLive(TrustedTime.clock(context))) endNow(context)
+    }
+
+    private suspend fun endNow(context: Context) = mutex.withLock { endLocked(context) }
+
+    private suspend fun endLocked(context: Context) {
         val app = context.curfew
         try {
             setBlocking(context, on = true)

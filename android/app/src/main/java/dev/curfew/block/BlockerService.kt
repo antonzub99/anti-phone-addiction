@@ -78,8 +78,10 @@ class BlockerService : AccessibilityService() {
 
     override fun onServiceConnected() {
         ProtectionNotice.hide(this)
-        // The system can restart the service while an app is already open: find out which.
+        // The system can restart the service (or bank mode end) while an app is already open: find
+        // out which. The window list can still be empty this early, so look again shortly after.
         resolveForeground.run()
+        RESOLVE_RETRIES_MILLIS.forEach { handler.postDelayed(resolveForeground, it) }
         scope.launch {
             // Runs once the state has loaded, and again whenever it changes.
             repository.state.filterNotNull().collect { recheck() }
@@ -256,6 +258,7 @@ class BlockerService : AccessibilityService() {
 
     companion object {
         private const val DEDUPE_MILLIS = 3_000L
+        private val RESOLVE_RETRIES_MILLIS = listOf(500L, 2_000L)
 
         /** Whether the user has switched the blocker on in Accessibility settings. */
         fun isEnabled(context: Context): Boolean {

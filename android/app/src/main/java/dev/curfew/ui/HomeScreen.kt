@@ -80,7 +80,8 @@ fun HomeScreen(
     }
 
     ScreenScaffold("Curfew") {
-        val bank = state.bank
+        // An overdue bank mode is being ended (CurfewApp): show the real blocking status meanwhile.
+        val bank = state.bank?.takeIf { it.isLive(clock) }
         if (bank != null) {
             item {
                 MessageCard(

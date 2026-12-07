@@ -130,6 +130,8 @@ Before arming, all edits apply immediately, so you can set the app up and try it
 - It is recorded first (`bank` in the state, and a `BANK_MODE` event), so the blocker's `onUnbind` doesn't log it as tampering or post "Blocking is off". It shows in Stats but doesn't break the streak.
 - Switching the service back on needs `WRITE_SECURE_SETTINGS`, granted once over adb (`make grant`; it survives updates but not uninstalling). The end is an exact `ELAPSED_REALTIME_WAKEUP` alarm to a receiver, so it fires even if Curfew's process has died. A notification counts down and has a "Turn blocking back on" button. After a reboot, a boot receiver ends any bank mode that was running.
 - If switching back on fails (the permission is missing), the "Blocking is off" notification appears instead.
+- Force-stopping Curfew (possible once device admin is removed) cancels the end alarm. So whenever Curfew's process starts, it ends a bank mode whose time is up.
+- Known limits: the end can be deferred if Curfew's battery setting is "Restricted". A manual clock change during bank mode isn't logged, because the clock receiver lives in the service. Frozen locks still hold.
 
 ---
 
